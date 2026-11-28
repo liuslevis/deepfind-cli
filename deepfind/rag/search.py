@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from .config import Config, get_config
-from .indexer import DENSE_VECTOR, SPARSE_VECTOR, Indexer, _dense_model, _sparse_model
+from .indexer import (
+    DENSE_VECTOR,
+    SPARSE_VECTOR,
+    Indexer,
+    _dense_model,
+    _sparse_model,
+    require_server,
+)
 from .models import SearchResponse, SearchResult
 
 DEFAULT_LIMIT = 8
@@ -81,9 +88,9 @@ class SearchService:
             if not path_prefix.startswith(("pdf/", "media/")):
                 raise SearchError("path_prefix must be under pdf/ or media/")
 
+        require_server(self.client, self.config.qdrant_url)
         if not self.client.collection_exists(self.collection):
             raise SearchError(f"Qdrant collection '{self.collection}' does not exist")
-
         from qdrant_client import models
 
         flt = _build_filter(source_type, tags)

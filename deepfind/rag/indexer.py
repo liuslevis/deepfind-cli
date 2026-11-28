@@ -20,6 +20,22 @@ class IndexError_(RuntimeError):
     pass
 
 
+class QdrantUnavailable(IndexError_):
+    """Raised when the Qdrant server cannot be reached at the configured URL."""
+
+    def __init__(self, url: str, detail: str = ""):
+        hint = (
+            "Start the Qdrant server before using RAG search, e.g. "
+            "`docker compose -f docker/rag/compose.yml up -d`, "
+            "or point QDRANT_URL at a running instance."
+        )
+        message = f"Qdrant server is not reachable at {url}. {hint}"
+        if detail:
+            message = f"{message} ({detail})"
+        super().__init__(message)
+        self.url = url
+
+
 @lru_cache(maxsize=4)
 def _dense_model(name: str):
     from fastembed import TextEmbedding
@@ -37,6 +53,14 @@ def _sparse_model(name: str):
 def _dense_dim(name: str) -> int:
     vec = next(iter(_dense_model(name).embed(["dimension probe"])))
     return len(vec)
+
+
+def require_server(client, url: str) -> None:
+    """Probe the Qdrant server so callers see a clear, actionable error."""
+    try:
+        client.get_collections()
+    except Exception as exc:  # pragma: no cover - network dependent
+        raise QdrantUnavailable(url, f"{type(exc).__name__}: {exc}") from exc
 
 
 class Indexer:

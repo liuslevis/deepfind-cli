@@ -7,21 +7,57 @@
 及其他频道全部跳过，不转译、不生成 PDF、不发送。
 
 **已配置每天 07:00（Asia/Shanghai）自动执行**（Windows 计划任务
-`DeepFind Daily BB News`）。自动任务就是按本文件第 1→5 节走一遍；它触发时依赖：
-Chrome 开着且 opencli 扩展 connected、`.env` 里的 SMTP/Kindle 配置有效。
-任一项失效，任务会中止并列出已生成但未发出的 PDF，手动按第 4 节补发即可。
+`DeepFind Daily BB News`）。自动任务由 `run.ps1` 驱动，按「抓取 → 检测 → agent 复核 → 幂等发送 → 核对 → 重试」跑一遍。
+触发时依赖：Chrome 开着且 opencli 扩展 connected、`.env` 里的 SMTP/Kindle 配置有效、
+`127.0.0.1:62000` 的 deepfind-web 健康、`dsh` CLI 存在且 `DEEPSEEK_API_KEY` 可读。
+任一项失效，`run.ps1` 会以非 0 退出码结束并在日志里写明是哪一步失败。
+
+### 执行环境（硬约束，别指望 PowerShell 的“宽容”）
+
+**本流程的所有 `.ps1` 都由 Windows PowerShell 5.1 执行**（计划任务里写死的是
+`powershell.exe`，不是 `pwsh`）。这一点决定了下面的铁律：
+
+1. 任何交给计划任务跑的 `.ps1` **必须存成 UTF-8 带 BOM + CRLF**。无 BOM 时 PS 5.1
+   按 ANSI 读文件，中文变乱码、续行反引号解析失败，报 `Unexpected token '$('` 后
+   **立即退出且日志为 0 字节**——11/23、11/24、11/25、11/26 早上的“什么都没发生”全是这个。
+2. `& $cmd (Join-Path ...)` 这种「可执行文件 + 括号表达式参数」的写法在 PS 5.1 下会
+   解析失败；先把参数放进变量再调用。
+3. **不要解析中文文本判状态。** PS 5.1 用控制台代码页（GBK）解码子进程的 UTF-8
+   输出，`是` 会变成 `鏄?`。状态一律用 `verify_videos.py --json`（纯 ASCII 转义），
+   11/27 的假失败（5 条全发了却 exit 4）就是这个原因。
+4. 一次失败要写进本文件的运行记录，别只修一半。
 
 ### 定时任务配置
 
 - 调度器：Windows Task Scheduler
 - 任务名：`DeepFind Daily BB News`
-- 触发时间：每天 07:00（Asia/Shanghai）
+- 触发时间：每天 07:00（Asia/Shanghai），执行时限 6 小时
 - 启动脚本：`scheduled-tasks/daily-bb-news/run.ps1`（仓库根目录下）
 - Agent 提示词：`scheduled-tasks/daily-bb-news/prompt.txt`
 - 任务定义 XML：`scheduled-tasks/daily-bb-news/task.xml`
 - 工作目录：仓库根目录
-- 运行日志：`tmp/daily-bb-logs/`
+- 运行日志：`tmp/daily-bb-logs/`（每轮 `<时间戳>.stdout.log` + `.agent-N.log`）
 - 运行条件：仅用户登录时运行；错过 07:00 不补跑；不唤醒电脑
+- 退出码：`0` 全部完成 / `1` 预检或抓取失败 / `4` 重试后仍有待办
+
+排查顺序：`Get-ScheduledTaskInfo "DeepFind Daily BB News"` 看 `LastTaskResult` →
+读最新 `.stdout.log` 的阶段行（`preflight` / `fetch` / `attention` / `agent` / `verify`）→
+`Get-Command dsh` 与后端健康检查 → 手工 `powershell.exe -File scheduled-tasks\daily-bb-news\run.ps1 -CheckOnly` 复现。
+
+### 稳定产物清单（只用这些，别依赖 `tmp/`）
+
+`tmp/` 是 gitignored 的，随时可能被清理；下面这些才是受版本管理的入口：
+
+| 文件 | 用途 |
+|---|---|
+| `skill/scripts/fetch_uploads.py` | opencli 抓投稿页、筛 D-1 Bloomberg/BB，写 `tmp/bili_uploads.json` |
+| `skill/scripts/run_batch.py` | **确定性批量执行**：转写 → 质检 → 渲染 → 幂等发送 → 归档 |
+| `skill/scripts/send_summaries_kindle.py` | Kindle 标题映射 `kindle_title()` 与单条补发 `send_one()` |
+| `skill/scripts/verify_videos.py` | 只读核对，`--json` 给出机器可读状态 |
+| `scheduled-tasks/daily-bb-news/` | `run.ps1` / `prompt.txt` / `task.xml` |
+
+**禁止临时写新的批量脚本**（历史上每天一个 `tmp/run_batch_11xx.py`，每个都可能带新 bug）。
+需要新行为就改 `skill/scripts/run_batch.py` 并跑一次 `--dry-run` 验证。
 
 ## 0. 必读：当前环境已知限制
 
@@ -125,8 +161,21 @@ opencli 的两个坑（脚本已经处理，改脚本时注意）：
   `doc/video/bili/<BV>/text/summary.md` 已生成。
 - 一条视频一个 chat，把 chat id 记下来（`Chat ready in the UI: chat_xxx`）。
 
-批量兜底（后端不可用、或一次要跑好几条时）：直接调工具再自己发，参数和 CLI 一样，
-参考 `tmp/run_three.py`：
+批量执行（**默认路径，优先用它**）：确定性脚本，一条命令完成
+「跳过已发 → 转写 → 质检 → 渲染 → 幂等发送 → 归档」：
+
+```powershell
+# 先看它打算做什么（不发信、不转写）
+& ".\.venv\Scripts\python.exe" ".\skill\scripts\run_batch.py" --dry-run
+
+# 正式执行
+& ".\.venv\Scripts\python.exe" ".\skill\scripts\run_batch.py" --json
+```
+
+退出码：`0` 全部完成 / `2` 有摘要没过质检 / `3` 有 SMTP 失败 / `1` 异常。
+`--json` 的 `REPORT` 行给出 `sent` / `already_sent` / `failed` / `smtp_failed` / `date_conflicts`。
+
+只有在 `run_batch.py` 明确报错、需要人工介入时，才按下面的思路手工调工具：
 
 ```python
 from deepfind import tools
@@ -137,28 +186,37 @@ print(toolset.bili_summary("BV1AKWx6BEKp", title="261109 Bloomberg Weekend"))
 
 ## 3. 检查摘要
 
-发之前先抽查 `summary.md`：
+`run_batch.py` 已内置质检门（不过关会自动 `refresh=True` 重做一次，仍不过则**不发**，
+退出码 2）。人工复核时同样按这四条：
+
 - 第一行必须是 `# <标题>`；
-- 至少要有「摘要」「要点」这类小节；
-- 正文日期不能和标题日期冲突（例如标题写 `261107`、正文写非农是周五 11/6，
-  就该按正文判断真实期号）。冲突时**先问**，确认后再发；
-- 发现 `We need ...`、`Need ...` 这类思考残留，一律重跑 `refresh=True`。
+- 至少要有「摘要」「要点」这类小节，中文正文充足；
+- 发现 `We need ...`、`Need ...` 这类思考残留，重跑 `refresh=True`；
+- **正文明细日期与标题 `YYMMDD` 不一致时不再阻塞**（定时任务无人可问）：
+  `run_batch.py` 会把它记进 `date_conflicts`，你在本文件运行记录里标注即可。
+  只有“正文明确说的是另一期节目、内容对不上”这种实质性冲突才停下来问人。
 
 ## 4. 发送 Kindle
 
-用工作目录渲染 + 直发脚本，一条视频对应一份 PDF，同时把 Markdown 存一份到
-`doc/kd/`：
+`run_batch.py` 已包含渲染与直发。单条补发用 `send_one()`（同目录的
+`send_summaries_kindle.py`）：
 
 ```powershell
 & ".\.venv\Scripts\python.exe" `
-  ".\tmp\send_summaries_kindle.py" BV1AKWx6BEKp
+  ".\skill\scripts\send_summaries_kindle.py" BV1AKWx6BEKp
 ```
+
+**发送幂等（硬规则，别绕过）：** 发送前必须确认
+`doc/kd/<Kindle 标题>.md` 不存在、或已明显旧于当前 PDF
+（`pdf.mtime >= archive.mtime - 300s` 才算「这份 PDF 就是发出去的那份」）。
+满足即视为已发送，**只补记录、不发信**——否则重试链路会把同一期节目发两遍。
+`run_batch.py` 的 `already_sent` 状态就是这条规则的实现。
 
 **SMTP 会限频。** 2026-11-09 晚上 QQ 邮箱返回
 `535 Login fail. … login frequency limited`，白天完全正常。规则：
 - 每封邮件最多重试 **1 次**，间隔 60 秒；再失败就停，别连续重试；
-- 失败时 PDF 和 `doc/kd` 存档都已生成，等限频解除后直接重跑同一条命令补发即可
-  （`send_one` 会重新渲染，不会重复转写）；
+- 失败时 PDF 已渲染，等限频解除后直接重跑 `run_batch.py` 补发即可
+  （幂等规则保证已发的条目不会再发）；
 - 判断是不是限频：单独跑一次 `smtplib.SMTP_SSL('smtp.qq.com',465).login(...)`，
   报 `535` 就是账号侧限流，报超时/断连才是网络问题。
 
@@ -166,7 +224,7 @@ print(toolset.bili_summary("BV1AKWx6BEKp", title="261109 Bloomberg Weekend"))
 - **PDF 文件名 = 邮件标题 = Kindle 标题**，统一用
   `MM/DD BB <节目名> [P1/P2]`：
   - `261109 Bloomberg Weekend` → `11/09 BB Weekend`
-  - `261107 Bloomberg Wall street week` → `11/07 BB Wall Street Week`
+  - `261107 Bloomberg wall street week` → `11/07 BB Wall Street Week`
   - `261107 Bloomberg Money` → `11/07 BB Money`
   - `261107 Bloomberg Tech …` → `11/07 BB Tech …`（节目标题里多出来的修饰语保留）
   - `261109 Bloomberg｜The Asia Trade P2` → `11/09 BB Asia Trade P2`
@@ -174,25 +232,31 @@ print(toolset.bili_summary("BV1AKWx6BEKp", title="261109 Bloomberg Weekend"))
   - ABC、CNN 及其他非 Bloomberg/BB 条目不进入转译或发送流程；
   - 只有**上传标题**明确出现 `P1` 或 `P2` 时才追加；不要从摘要正文猜测分集；
     分集标记必须保留，避免 P1/P2 使用相同标题和存档名；
-  - 标题不是 `YYMMDD` 开头的（如 `Bloomberg Surveillance 1106`）→ 原样去掉 `Bloomberg`
-    → `Surveillance 1106`，**不要编造日期**；
-  - 转换逻辑在 `tmp/send_summaries_kindle.py` 的 `kindle_title()`；只想看映射结果时：
-    `python tmp/send_summaries_kindle.py --names "261107 Bloomberg Money"`。
+  - 标题不是 `YYMMDD` 开头的（如 `Bloomberg Surveillance 1106`）→ 去掉网络前缀后
+    保留节目名 → `BB Surveillance 1106`，**不要编造日期**；
+  - 转换逻辑在 `skill/scripts/send_summaries_kindle.py` 的 `kindle_title()`；只想看映射结果时：
+    `python skill/scripts/send_summaries_kindle.py --names "261107 Bloomberg Money"`。
 - 收件人 `KINDLE_EMAIL`，发件人 `SMTP_USER`，`smtp.qq.com:465` 走 SSL，全部从 `.env` 读；
-- 成功标志：脚本返回 `"ok": true`，并且 `doc/kd/<stem>.md` 已写入；
-- 如果 `tmp/send_summaries_kindle.py` 不在了，用 `deepfind.kindle_pdf._convert_to_pdf`
-  （在工作目录里渲染）加 `deepfind.send_kindle._deliver` 补一个；
+- 成功标志：`doc/kd/<stem>.md` 已写入 **且** SMTP 返回 `235`；两者缺一都不算发出；
 - 整个流程**跑完自己核对，不要只信 agent 的口头汇报**：agent 常说「已发送」，
   实际 SMTP 根本没走。以 SMTP 返回结果为准。
 
 ## 5. 核对并更新跟踪表
 
 ```powershell
-# 一条命令：读 tmp/bili_uploads.json，回填标题缓存，检查每条视频的转译/发送状态
+# 人看的表格
 & ".\.venv\Scripts\python.exe" `
   ".\skill\scripts\verify_videos.py" `
   --from-uploads ".\tmp\bili_uploads.json"
+
+# 机器/脚本用的 JSON（纯 ASCII，任何代码页都不会解码错）
+& ".\.venv\Scripts\python.exe" `
+  ".\skill\scripts\verify_videos.py" `
+  --from-uploads ".\tmp\bili_uploads.json" --json
 ```
+
+`--json` 的形状：`{"ok": <全部完成>, "checked": N, "pending": [<BVID>...], "rows": [...]}`。
+`run.ps1` 只读 `ok` / `pending`，**不要再解析中文表格**。
 
 `verify_videos.py` 只读检查 `<BV>/text/` 和 `doc/kd/`，判断「转译」「发送」：
 - 转译 = 有 `summary.md`；
@@ -230,14 +294,124 @@ print(toolset.bili_summary("BV1AKWx6BEKp", title="261109 Bloomberg Weekend"))
      deepfind-chat 路径会失败，需要先跑 `.\script\start-deepfind-cli.ps1`
      （默认 `--host 0.0.0.0 --port 62000`，日志在 `%LOCALAPPDATA%\DeepFind\logs`）。 -->
 
+<!-- 2026-11-27 07:00 定时任务（dsh headless / DeepSeek，Asia/Shanghai）：D-1 = 11/26，
+     run.ps1 抓取并写入 tmp/bili_uploads.json 的允许列表共 5 条，全部为 Bloomberg/BB：
+     China Show（BV1ZJyUzfEwu）、Asia Trade P1（BV16oyUzeENa）、Balance of Power
+     （BV1ndyUzNEGi）、Surveilliance P1（BV1xiyyzaEYZ）、Breif（BV12iyyzaEUs）。
+     5 条均新转写（无缓存、无需 refresh），摘要首行均为“# 上传标题”、中文正文充足、
+     无英文思考残留，随后渲染 PDF 并逐条直发。5 封 SMTP 均首次返回
+     `235 Authentication successful`，`send_message` 拒收列表均为空，无 535，
+     未发送 PDF 列表为空（证据：`tmp/daily-bb-logs/run_batch_1127.log` 中 5 组
+     SMTP_LOGIN/SMTP_SEND 与 `"unsent_pdfs": []`）。
+     其他频道：D-1 页面共 8 条，除上述 5 条 BB 外另有 3 条非 Bloomberg/BB
+     （ABC `BV1aty2z1EMB`、CNN `BV1AtymzvEgV`、NBC `BV1tvyyzAEAp`），均未转写、
+     未生成 PDF、未发送；审计见 `tmp/daily-bb-logs/audit_d1_2026-11-26_attempt2.txt`。
+     运行期 run.ps1 把仓库 .env 移到日志目录，批量脚本从
+     `tmp/daily-bb-logs/2026-11-27_07-00-01.env-backup` 读取 SMTP/DeepSeek 配置，
+     未创建或修改 .env。批量脚本 `tmp/run_batch_1127.py`；初/终核对分别为
+     `tmp/daily-bb-logs/verify_initial_2026-11-27.txt`、`verify_final_2026-11-27.txt`
+     （终检 5 条均为“是”）。
+     补充：run.ps1 用 Windows PowerShell 5.1 捕获 verify_videos.py 的 UTF-8 输出时
+     按控制台 ANSI/GBK 代码页解码，中文“是/否”变乱码，把已完成的 5 条误判为 pending
+     并触发第二次 agent；第二次只读复核（`verify_attempt2_2026-11-27.txt`）确认 5 条
+     均已发送，未重发。 -->
+
+<!-- 2026-11-28 07:00 定时任务（dsh headless / DeepSeek，Asia/Shanghai）：D-1 = 11/27。
+     opencli 页面共 40 条，D-1 共 6 条；严格筛出 4 条 Bloomberg/BB：
+     China Show P1（BV18J1Wz2EcT）、The Asia Trade（BV18J1Wz2EgF）、Daybreak Eruop
+     （BV11N1pzTERT，标题日期 261126）、The Pulse（BV1KN1pzME9p，标题日期 261126）；
+     后两条是 11/27 上架、节目日期 11/26，按上架日期 D-1 处理。
+     4 条全部转写（China Show 在首轮 07:01–07:06 生成、重试复用缓存；其余 3 条新转写），
+     质检全部通过（首行标题、中文正文充足、无思考残留），未触发 refresh；随后渲染 PDF、
+     幂等检查为 0 条已发，逐条直发。4 封 SMTP 均首次返回
+     `235 Authentication successful`，`refused_recipients` 均为空，无 535
+     （证据：`tmp/daily-bb-logs/run_batch_1128_retry.log` 中 4 组 SMTP_LOGIN、
+     4 条 `"code": 235`、4 组 SMTP_SEND，REPORT `sent: 4`）。
+     其他频道：D-1 另 2 条全部跳过，未转写、未生成 PDF、未发送——ABC World News Tonight
+     （BV1xU1sz1Eke）、BBC Business News（BV1FB1HzoEMF）；审计见
+     `tmp/daily-bb-logs/audit_d1_2026-11-27.txt`。
+     date_conflicts（只记录不阻塞）：China Show P1 正文提及 12 月 7 日市场催化剂；
+     Daybreak Eruop 正文提及 12 月 1 日事件；均非“另一期节目”的实质冲突。
+     事故与修复：首轮 `skill/scripts/run_batch.py` 在 `date_conflict()` 用 `m.group(3)`
+     读取只有两组的日期正则，抛 `IndexError: no such group`（见 `run_batch_1128.log`），
+     在发送前中止、未发出任何邮件；已改为二元组并以“正文完全没提标题日期”才标记冲突，
+     重试即成功，China Show 摘要走缓存，未重复转写或发送。
+     运行期 run.ps1 把 .env 移到 `tmp/daily-bb-logs/2026-11-28_07-00-02.env-backup`，
+     批量脚本从该备份读取 SMTP/DeepSeek 配置，未创建或修改 .env。
+     独立核对：`verify_videos.py --from-uploads tmp/bili_uploads.json --json` →
+     `{"ok": true, "checked": 4, "pending": []}`。 -->
+
 <!-- 由 `verify_videos.py --from-uploads tmp/bili_uploads.json` 生成；Kindle 标题用新规范，上传标题留作对账 -->
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
-| 11/24 BB China Show P1 | 261124 Bloomberg｜The China Show P1 | https://www.bilibili.com/video/BV1cL1FzAENi | 是 | 是 2026-11-25 08:41 |
-| 11/24 BB Asia Trade | 261124 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV1tc1FzrETc | 是 | 是 2026-11-25 08:41 |
-| 11/24 BB Surveilliance P1 | 261124 Bloomberg Surveilliance  P1 | https://www.bilibili.com/video/BV1JuydzSEeS | 是 | 是 2026-11-25 08:41 |
-| 11/24 BB Breif | 261124 Bloomberg Breif | https://www.bilibili.com/video/BV1mRyRzFEP1 | 是 | 是 2026-11-25 08:41 |
+| 11/27 BB China Show P1 | 261127 Bloomberg｜The China Show P1 | https://www.bilibili.com/video/BV18J1Wz2EcT | 是 | 是 2026-11-28 07:06 |
+| 11/27 BB Asia Trade | 261127 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV18J1Wz2EgF | 是 | 是 2026-11-28 07:13 |
+| 11/26 BB Daybreak Eruop | 261126 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV11N1pzTERT | 是 | 是 2026-11-28 07:17 |
+| 11/26 BB -The Pulse | 261126 Bloomberg -The Pulse | https://www.bilibili.com/video/BV1KN1pzME9p | 是 | 是 2026-11-28 07:21 |
+
+<!-- 2026-11-26 07:54 手工跑 run.ps1 验证（Asia/Shanghai，不是 07:00 定时触发）：当天
+     07:00 的定时触发在 run.ps1 解析阶段就失败了（见下方 11/26 修复说明），所以由人工重跑。
+     opencli 页面共 40 条，D-1（11/25）5 条全部为 Bloomberg/BB，无其他频道条目可跳过；
+     5 条均新转写、检查、渲染并发送，5 份摘要首轮检查全部通过，无需 refresh。
+     5 封 SMTP 均首次返回 `235 Authentication successful`，`send_message` 拒收列表均为空，
+     无 535，未发送 PDF 列表为空（证据：`tmp/daily-bb-logs/run_batch_1126_send.log` 中
+     5 组 SMTP_LOGIN/SMTP_SEND 和 `"unsent_pdfs": []`）。
+     Agent 用 dsh headless（DeepSeek）运行，日志
+     `tmp/daily-bb-logs/2026-11-26_07-54-25.agent-1.log`；批量脚本 `tmp/run_batch_1126.py`；
+     最终核对来自 `run.ps1` 的 verify 阶段（`verify: 0 pending`），无独立 verify 文件。 -->
+
+<!-- 2026-11-26 08:30 修复（定时任务从 copilot 换成 dsh/DeepSeek 时踩到的四个坑，都已修进
+     `scheduled-tasks/daily-bb-news/run.ps1`）：
+     1) run.ps1 必须存成 UTF-8 **带 BOM** + CRLF。Windows PowerShell 5.1 会按 ANSI 读无 BOM
+        的文件，中文变乱码、续行反引号解析失败，报 "Unexpected token '$('" 后立即退出，
+        日志为 0 字节——11/23、11/24、11/25、11/26 的失败都是这一类。
+     2) 不能把仓库 .env 留在原地给 dsh：dsh 读工作目录的 .env，遇到 DEEPSEEK_BASE_URL 这类
+        「只能由启动环境设置」的变量会拒绝启动。run.ps1 现在把 .env 临时改名、跑完在 finally
+        里恢复（备份留在日志目录），并从仓库目录直接启动 dsh。
+     3) 不能用 `--add-dir`：dsh 的 Windows 沙箱报 "Windows ACL confinement does not support
+        additional writable directories"，所以必须 cwd=仓库、不给额外目录。
+     4) dsh 的诊断信息走 stderr，PS 5.1 会把它当成 NativeCommandError，在
+        `$ErrorActionPreference='Stop'` 下把 run.ps1 弄死。调用处现在用 `*>>` 合并输出并临时
+        把 preference 降成 Continue。
+     另外修掉一个「假成功」：原先用 `1>>` 重定向 native 输出，PS 5.1 按 UTF-16 追加到 UTF-8
+     日志里，待办检测永远匹配不到行 → 永远报告 0 pending、永远 exit 0。现在统一用
+     `Invoke-Capture` 取文本，并且在解析不到任何 D-1 行时直接抛错而不是当作成功。 -->
+
+<!-- 2026-11-27 19:10 SOP / 流水线整改（P0–P2），本轮无新增视频处理：
+     P0-1 `verify_videos.py` 新增 `--json`（`{"ok","checked","pending","rows"}`，纯 ASCII 转义），
+          `run.ps1` 改为只读该 JSON，不再解析中文表格。
+     P0-2 新增受版本管理的 `skill/scripts/run_batch.py`（跳过已发 → 转写 → 质检 → 渲染 →
+          幂等发送 → 归档），SOP 禁止现场写批量脚本。
+     P1-1 文件头新增「执行环境（硬约束）」：PS 5.1、UTF-8 带 BOM + CRLF、禁止 `& cmd (expr)`。
+     P1-2 第 4 节新增发送幂等硬规则：`doc/kd/<标题>.md` 不旧于 PDF 即视为已发，只补记录不发信。
+     P2-1 新增「稳定产物清单」，`send_summaries_kindle.py` 从 `tmp/` 移入 `skill/scripts/`，
+          标题规则与 `send_one()` 补发能力不再随 `tmp/` 被清理而丢失。
+     P2-2 第 3 节日期冲突改为「记录不阻塞」（`run_batch.py` 的 `date_conflicts`），
+          仅在正文实质讲的是另一期节目时才停下来问人。
+     验证：`run_batch.py --dry-run` 对 11/26 五条全部判 `already_sent`；临时隐藏
+     `doc/kd/1126 BB Breif.md` 后，`verify_videos.py --json` 立刻把 BV12iyyzaEUs 列为
+     pending、`run_batch.py --dry-run` 只把该条判 `would_process`，其余 4 条仍
+     `already_sent`（幂等生效），存档已还原。`run.ps1 -CheckOnly` 在 PS 5.1 下输出
+     「attention: 0 pending of 5」，exit 0。 -->
+
+<!-- 2026-11-27 07:00 定时任务首次真正跑通（Asia/Shanghai）。opencli 页面共 40 条，D-1（11/26）
+     5 条全部为 Bloomberg/BB：China Show（BV1ZJyUzfEwu）、Asia Trade P1（BV16oyUzeENa）、
+     Balance of Power（BV1ndyUzNEGi）、Surveilliance P1（BV1xiyyzaEYZ）、Breif（BV12iyyzaEUs）；
+     无其他频道条目可跳过。5 条均新转写、渲染并发送，发送时间 07:06 / 07:10 / 07:15 / 07:22 / 07:26。
+     5 封 SMTP 均返回 `235 Authentication successful`，`send_message` 拒收列表均为空，
+     `"unsent_pdfs": []`（证据 `tmp/daily-bb-logs/run_batch_1127.log`）。
+     这一轮 `run.ps1` 的退出码是 4（假失败）：5 条其实全部发送成功，但 PS 5.1 用控制台代码页
+     （GBK）解码 `verify_videos.py` 的 UTF-8 输出，`是` 变成乱码 `鏄?`，待办检测把 5 行都当成
+     未完成，于是白跑了第二次 agent、并以 exit 4 结束。已在 08:22 修复并验证（见下条），
+     第二次 agent 没有重复发送任何条目（存档与 PDF 时间未变）。 -->
+
+<!-- 2026-11-27 08:20 修复「乱码假失败」（`run.ps1`）：`Invoke-Capture` 改为把子进程输出重定向到
+     独立 capture 文件，再用 `Get-Content -Encoding UTF8` 读回，并在脚本开头把
+     `[Console]::OutputEncoding` / `$OutputEncoding` 设为 UTF-8。待办判定也简化为只看
+     「发送」列是否以 `是` 开头（`verify_videos.py` 只会打印 `是 <时间>` 或 `否`）。
+     修复后 `run.ps1 -CheckOnly` 从「5 pending」变为「0 pending」，并用构造的 `| 是 | 否 |`
+     行验证过反向用例仍能识别。 -->
 
 <!-- 2026-11-25 08:41 手工补跑（当天 07:00 定时任务没有留下任何日志，Windows 任务
      `DeepFind Daily BB News` 也已不存在，07:41 才手工跑 fetch_uploads.py）。opencli 页面共
@@ -356,6 +530,20 @@ print(toolset.bili_summary("BV1AKWx6BEKp", title="261109 Bloomberg Weekend"))
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
+| 11/26 BB China Show | 261126 Bloomberg｜The China Show | https://www.bilibili.com/video/BV1ZJyUzfEwu | 是 | 是 2026-11-27 07:06 |
+| 11/26 BB Asia Trade P1 | 261126 Bloomberg｜The Asia Trade P1 | https://www.bilibili.com/video/BV16oyUzeENa | 是 | 是 2026-11-27 07:10 |
+| 11/26 BB Balance of Power | 261126 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1ndyUzNEGi | 是 | 是 2026-11-27 07:15 |
+| 11/26 BB Surveilliance P1 | 261126 Bloomberg Surveilliance P1 | https://www.bilibili.com/video/BV1xiyyzaEYZ | 是 | 是 2026-11-27 07:22 |
+| 11/26 BB Breif | 261126 Bloomberg Breif | https://www.bilibili.com/video/BV12iyyzaEUs | 是 | 是 2026-11-27 07:26 |
+| 11/25 BB Balance of Power | 261125 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1iKy6ziEfT | 是 | 是 2026-11-26 08:20 |
+| 11/25 BB Asia Trade P1 | 261125 Bloomberg｜The Asia Trade P1 | https://www.bilibili.com/video/BV1pvy6z2Edf | 是 | 是 2026-11-26 08:20 |
+| 11/25 BB China Show | 261125 Bloomberg｜The China Show | https://www.bilibili.com/video/BV14uyrzWEgj | 是 | 是 2026-11-26 08:20 |
+| 11/25 BB Tech | 261125 Bloomberg Tech | https://www.bilibili.com/video/BV1pvy6z2EBj | 是 | 是 2026-11-26 08:20 |
+| 11/25 BB Surveilliance P1 | 261125 Bloomberg Surveilliance P1 | https://www.bilibili.com/video/BV18ByzzdE9z | 是 | 是 2026-11-26 08:20 |
+| 11/24 BB China Show P1 | 261124 Bloomberg｜The China Show P1 | https://www.bilibili.com/video/BV1cL1FzAENi | 是 | 是 2026-11-25 08:41 |
+| 11/24 BB Asia Trade | 261124 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV1tc1FzrETc | 是 | 是 2026-11-25 08:41 |
+| 11/24 BB Surveilliance P1 | 261124 Bloomberg Surveilliance  P1 | https://www.bilibili.com/video/BV1JuydzSEeS | 是 | 是 2026-11-25 08:41 |
+| 11/24 BB Breif | 261124 Bloomberg Breif | https://www.bilibili.com/video/BV1mRyRzFEP1 | 是 | 是 2026-11-25 08:41 |
 | 11/20 BB Tech：Anthropic纳斯达克IPO创纪录,估值约2万亿美元 | 261120 Bloomberg Tech：Anthropic纳斯达克IPO创纪录，估值约2万亿美元 | https://www.bilibili.com/video/BV1fRyWzZEHw | 是 | 是 2026-11-21 07:09 |
 | 11/19 BB Breif | 261119 Bloomberg Breif | https://www.bilibili.com/video/BV1FBsv6hEcv | 是 | 是 2026-11-21 07:09 |
 | 11/19 BB Balance of Power | 261119 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1dvsb6MEXP | 是 | 是 2026-11-20 07:10 |
@@ -424,7 +612,20 @@ print(toolset.bili_summary("BV1AKWx6BEKp", title="261109 Bloomberg Weekend"))
 
 - 原始转录：`doc/video/bili/<BV>/text/transcript.txt`
 - 摘要：`doc/video/bili/<BV>/text/summary.md`
+- PDF：`doc/video/bili/<BV>/text/<Kindle 标题>.pdf`
 - Kindle 存档：`doc/kd/<Kindle 标题>.md`（旧文件是 `Bloomberg <上传标题>.md`）
-- 本次抓取：`tmp/bili_uploads.json`；页面抽取 JS：`tmp/extract_uploads.js`
-- 聊天记录：`tmp/web/chats/chat_*.json`
-- 标题缓存：`tmp/bili_titles.json`
+- 计划任务日志：`tmp/daily-bb-logs/<时间戳>.stdout.log`（阶段行）、`.agent-N.log`（agent 全过程）
+- 本次抓取：`tmp/bili_uploads.json`；标题缓存：`tmp/bili_titles.json`
+- 受版本管理的入口脚本见本文开头的「稳定产物清单」
+
+### 更新记录
+
+| 日期 | 改动 | 解决的问题 |
+|---|---|---|
+| 2026-11-27 | `verify_videos.py --json`；`run.ps1` 只读 JSON | PS 5.1 用 GBK 解码 UTF-8，中文单元格匹配恒失败 → 假失败 exit 4 |
+| 2026-11-27 | 新增 `skill/scripts/run_batch.py`，禁止现场写批量脚本 | 每天一个新脚本、每个都可能带新 bug |
+| 2026-11-27 | `send_summaries_kindle.py` 从 `tmp/` 移入 `skill/scripts/` | `tmp/` 被清理后标题规则与补发能力丢失 |
+| 2026-11-27 | 明确「执行环境 = PS 5.1、文件必须 BOM+CRLF」 | 11/23~11/26 的 0 字节日志与 `ParserError` |
+| 2026-11-27 | 发送幂等规则（`already_sent`） | 重试链路可能把同一期发两遍 |
+| 2026-11-27 | 日期冲突改为「记录不阻塞」 | 定时任务无人可问，原规则会让 agent 卡住或自行决策 |
+| 2026-11-28 | 修复 `run_batch.py` 的 `date_conflict()` 正则取值 | `m.group(3)` 读取只有两组的正则 → `IndexError: no such group`，首轮转写后、发信前中止 |

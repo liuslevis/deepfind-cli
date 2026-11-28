@@ -158,6 +158,11 @@ def to_markdown(rows: list[dict[str, object]]) -> str:
     return header + "\n".join(lines) + "\n"
 
 
+def pending_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Rows that still need work: not transcribed, or not (freshly) sent."""
+    return [row for row in rows if not row["transcribed"] or not row["sent"]]
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     # --from-uploads <json>: ingest a fresh listing and check every video in it.
@@ -172,10 +177,23 @@ if __name__ == "__main__":
     else:
         bvids = [arg for arg in args if not arg.startswith("--")]
     if not bvids:
-        print("usage: verify_videos.py [BVID ...] [--list] | --from-uploads <json>", file=sys.stderr)
+        print("usage: verify_videos.py [BVID ...] [--list] [--json] | --from-uploads <json>", file=sys.stderr)
         raise SystemExit(2)
     data = inspect(bvids)
-    if "--list" in args or "--from-uploads" in args:
+
+    # --json: machine-readable contract for scheduled tasks. ASCII-escaped so the
+    # bytes are safe whatever code page the caller decodes with (PowerShell 5.1
+    # treats UTF-8 child output as GBK, which silently corrupted 是/否 matching).
+    # Shape: {"ok": <all done>, "rows": [...], "pending": [<bvid>...], "checked": n}
+    if "--json" in args:
+        payload = {
+            "ok": not pending_rows(data),
+            "checked": len(data),
+            "pending": [row["bvid"] for row in pending_rows(data)],
+            "rows": data,
+        }
+        print(json.dumps(payload, ensure_ascii=True))
+    elif "--list" in args or "--from-uploads" in args:
         print(to_markdown(data), end="")
     else:
         print(json.dumps(data, ensure_ascii=False, indent=1))
