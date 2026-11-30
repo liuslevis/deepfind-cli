@@ -429,6 +429,59 @@ The production shell now includes a web manifest, touch icon, and iPhone Safari
 safe-area handling so it works cleanly in Safari and when added to the Home
 Screen.
 
+### Access from iPhone (Tailscale Serve)
+
+Prerequisites: Tailscale on the computer and the iPhone, signed in to the same
+tailnet, and `DEEPFIND_WEB_TOKEN` set in `.env`.
+
+Keep the backend on `127.0.0.1:62000` and publish it to your tailnet over HTTPS:
+
+```bash
+tailscale serve --bg 62000
+tailscale serve status   # shows https://<machine>.<tailnet>.ts.net
+```
+
+Do not use `tailscale funnel`, which exposes the server to the public internet.
+Open the `https://…ts.net` address in Safari and sign in with the token. The web
+UI exchanges the token for an HttpOnly session cookie and does not keep the token
+in Local Storage. Related settings:
+
+- `DEEPFIND_SESSION_COOKIE_SECURE` (default `1`): set to `0` only when browsers on
+  other devices reach the server over plain `http://`.
+- `DEEPFIND_TRUSTED_ORIGINS`: comma-separated extra origins allowed to send
+  cookie-authenticated `POST`/`PUT`/`DELETE` requests when a proxy rewrites the
+  `Host` header.
+
+Chats keep running on the server after you close the page; reopen the chat to
+see the result. Use `/?chat=<chat_id>` to open a specific chat.
+
+### iOS app and Share Extension
+
+The [`ios/`](./ios) directory contains a native container app and a Share
+Extension that sends shared links and text to DeepFind
+(design: [DESIGN_IOS.md](DESIGN_IOS.md)).
+
+The platform-independent logic lives in the `DeepFindKit` Swift package. On
+Windows or Linux, run its tests with Docker:
+
+```powershell
+docker run --rm -v "${PWD}\ios\DeepFindKit:/pkg" -w /pkg swift:6.0 swift test --scratch-path /tmp/build
+```
+
+Building the app requires a Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```bash
+brew install xcodegen
+cd ios
+cp Config/Local.example.xcconfig Config/Local.xcconfig   # fill in team, bundle ID, App Group, keychain group
+(cd DeepFindKit && swift test)
+xcodegen generate
+xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS \
+  -destination 'platform=iOS Simulator,name=iPhone 16'
+```
+
+Do not commit `ios/Config/Local.xcconfig` or the generated `ios/*.xcodeproj`.
+
 ## How It Works
 
 - Lead planner can use tools before task split, usually with a `web_search -> web_fetch` flow on the most promising URLs.
