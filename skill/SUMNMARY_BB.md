@@ -95,18 +95,20 @@ ABC、CNN、NBC、CBS、CNBC、BBC、MSNBC、FOX 及其他频道一律跳过（�
 
 ## 转译记录
 
+<!-- 2026-11-30 运行记录：D-1=2026-11-29。页面共 40 条，抓取筛出 2 条 Bloomberg/BB（D-1 2 条）；新转译 2 条、发送 2 封；其余 38 条其他频道/非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：2 次 235（smtp.qq.com），证据见 tmp/daily-bb-logs/run_batch_1130.log 与 2026-11-30_07-00-02.agent-1.log。date_conflicts：BV19u1Gz9Er2（正文 11/28，标题 11/29；为周末节目录制日期，不阻塞）。 -->
+
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
-| 11/27 BB Daybreak Eruop | 261127 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV1kH1KzHE6Y | 是 | 是 2026-11-29 07:36 |
-| 11/27 BB Breif | 261127 Bloomberg Breif | https://www.bilibili.com/video/BV1Es1PzrERg | 是 | 是 2026-11-29 07:41 |
-| 11/28 Yahoo Finance ：Market Hang 人工智能贸易是否已改变？ | 261128 Yahoo Fiance ：Market Hang 人工智能贸易是否已改变？ | https://www.bilibili.com/video/BV1Js1PzrEyZ | 是 | 是 2026-11-29 08:08 |
-
-> 最后一条是用户指定的**例外**（Yahoo Finance，非 Bloomberg/BB，不在 D-1 抓取列表里）：临时写一份只含该条的视频列表，用 `run_batch.py --uploads <临时列表>` 单条发送，仅记录备查。
+| 11/29 BB - Next Africa | 261129 Bloomberg - Next Africa | https://www.bilibili.com/video/BV12m1Vz2EU9 | 是 | 是 2026-11-30 07:04 |
+| 11/29 BB This Weekend P1 | 261129 Bloomberg This Weekend p1 | https://www.bilibili.com/video/BV19u1Gz9Er2 | 是 | 是 2026-11-30 07:08 |
 
 ### 历史记录（不属于当前 D-1）
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
+| 11/27 BB Daybreak Eruop | 261127 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV1kH1KzHE6Y | 是 | 是 2026-11-29 07:36 |
+| 11/27 BB Breif | 261127 Bloomberg Breif | https://www.bilibili.com/video/BV1Es1PzrERg | 是 | 是 2026-11-29 07:41 |
+| 11/28 Yahoo Finance ：Market Hang 人工智能贸易是否已改变？ | 261128 Yahoo Fiance ：Market Hang 人工智能贸易是否已改变？ | https://www.bilibili.com/video/BV1Js1PzrEyZ | 是 | 是 2026-11-29 08:08 |
 | 11/27 BB China Show P1 | 261127 Bloomberg｜The China Show P1 | https://www.bilibili.com/video/BV18J1Wz2EcT | 是 | 是 2026-11-28 07:06 |
 | 11/27 BB Asia Trade | 261127 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV18J1Wz2EgF | 是 | 是 2026-11-28 07:13 |
 | 11/26 BB Daybreak Eruop | 261126 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV11N1pzTERT | 是 | 是 2026-11-28 07:17 |
@@ -139,7 +141,8 @@ ABC、CNN、NBC、CBS、CNBC、BBC、MSNBC、FOX 及其他频道一律跳过（�
 | 11/16 BB Asia Trade P2 | 261116 Bloomberg｜The Asia Trade P2 | https://www.bilibili.com/video/BV19Dsc6WETu | 是 | 是 2026-11-17 07:23 |
 | 11/16 BB Asia Trade P1 | 261116 Bloomberg｜The Asia Trade P1 | https://www.bilibili.com/video/BV13Rsc6QEMX | 是 | 是 2026-11-17 07:23 |
 | 11/16 BB Weekend | 261116 Bloomberg Weekend | https://www.bilibili.com/video/BV188WZ63E4M | 是 | 是 2026-11-17 07:23 |
-| 11/15 BB Weekend | 261115 Bloomberg Weekend | https://www.bilibili.com/video/BV1tVsJ6aEYV | 是 | 是 2026-11-16 07:17 |
+
+> Yahoo Finance 那条是用户指定的**例外**（非 Bloomberg/BB，不在 D-1 抓取列表里），当时临时用只含该条的列表跑 `run_batch.py --uploads <临时列表>` 单条发送，仅记录备查。
 
 ## 其他路径
 
