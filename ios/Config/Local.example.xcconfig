@@ -1,0 +1,8 @@
+// Copy to Local.xcconfig (not committed) and fill in your values.
+// The App Group and keychain group must be registered for your team in the Apple Developer portal.
+
+DEVELOPMENT_TEAM = ABCDE12345
+CODE_SIGN_STYLE = Automatic
+DF_BUNDLE_ID = com.example.deepfind
+DF_APP_GROUP = group.com.example.deepfind
+DF_KEYCHAIN_GROUP = com.example.deepfind.shared

@@ -1,0 +1,82 @@
+name: DeepFindIOS
+options:
+  deploymentTarget:
+    iOS: "16.0"
+configFiles:
+  Debug: Config/Local.xcconfig
+  Release: Config/Local.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+packages:
+  DeepFindKit:
+    path: DeepFindKit
+targets:
+  DeepFindIOS:
+    type: application
+    platform: iOS
+    sources: [DeepFindIOS, Shared]
+    dependencies:
+      - package: DeepFindKit
+      - target: DeepFindShareExtension
+    info:
+      path: DeepFindIOS/Info.plist
+      properties:
+        CFBundleDisplayName: DeepFind
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        DFAppGroup: $(DF_APP_GROUP)
+        DFKeychainAccessGroup: $(AppIdentifierPrefix)$(DF_KEYCHAIN_GROUP)
+    entitlements:
+      path: DeepFindIOS/DeepFindIOS.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DF_APP_GROUP)]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(DF_KEYCHAIN_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DF_BUNDLE_ID)
+  DeepFindShareExtension:
+    type: app-extension
+    platform: iOS
+    sources: [DeepFindShareExtension, Shared]
+    dependencies:
+      - package: DeepFindKit
+    info:
+      path: DeepFindShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: DeepFind
+        DFAppGroup: $(DF_APP_GROUP)
+        DFKeychainAccessGroup: $(AppIdentifierPrefix)$(DF_KEYCHAIN_GROUP)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    entitlements:
+      path: DeepFindShareExtension/DeepFindShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups: [$(DF_APP_GROUP)]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(DF_KEYCHAIN_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(DF_BUNDLE_ID).share
+  DeepFindIOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [DeepFindIOSTests]
+    dependencies:
+      - target: DeepFindIOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: $(DF_BUNDLE_ID).tests
+schemes:
+  DeepFindIOS:
+    build:
+      targets:
+        DeepFindIOS: all
+        DeepFindShareExtension: all
+    test:
+      targets: [DeepFindIOSTests]
