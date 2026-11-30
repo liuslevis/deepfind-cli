@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $python = Join-Path $repoRoot ".venv\Scripts\python.exe"
-$hostAddress = if ($env:DEEPFIND_HOST) { $env:DEEPFIND_HOST } else { "0.0.0.0" }
+$hostAddress = if ($env:DEEPFIND_HOST) { $env:DEEPFIND_HOST } else { "127.0.0.1" }
 $port = if ($env:DEEPFIND_PORT) { $env:DEEPFIND_PORT } else { "62000" }
 $healthTimeoutSec = if ($env:DEEPFIND_HEALTH_TIMEOUT_SEC) { [int]$env:DEEPFIND_HEALTH_TIMEOUT_SEC } else { 10 }
 $startupTimeoutSec = if ($env:DEEPFIND_STARTUP_TIMEOUT_SEC) { [int]$env:DEEPFIND_STARTUP_TIMEOUT_SEC } else { 120 }

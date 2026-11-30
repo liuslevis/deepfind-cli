@@ -14,7 +14,7 @@ fi
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/.." && pwd)"
 python="$repo_root/.venv/bin/python"
-host="${DEEPFIND_HOST:-0.0.0.0}"
+host="${DEEPFIND_HOST:-127.0.0.1}"
 port="${DEEPFIND_PORT:-62000}"
 state_dir="$HOME/Library/Application Support/DeepFind"
 log_dir="$HOME/Library/Logs/DeepFind"

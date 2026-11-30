@@ -281,7 +281,7 @@ uv run deepfind-web --reload
 ### Run the backend in the background
 
 Before starting, run `uv sync` from the repository root and configure `.env`.
-The startup scripts bind to `0.0.0.0:62000` by default, save the process ID, and
+The startup scripts bind to `127.0.0.1:62000` by default, save the process ID, and
 write logs outside the repository.
 
 On Windows, use PowerShell:
@@ -302,10 +302,12 @@ On macOS:
 ./script/start-deepfind-cli.sh
 ```
 
-Override the default host or port with environment variables:
+Override the default host or port with environment variables. Only bind to
+`0.0.0.0` when other devices on the local network must connect directly; for remote
+access, prefer Tailscale Serve (see [DESIGN_IOS.md](DESIGN_IOS.md)):
 
 ```bash
-DEEPFIND_HOST=127.0.0.1 DEEPFIND_PORT=62001 \
+DEEPFIND_HOST=0.0.0.0 DEEPFIND_PORT=62001 \
   ./script/start-deepfind-cli.sh
 ```
 
@@ -333,9 +335,10 @@ SSE, and selected model together.
 ### Start the backend automatically
 
 Before registering the service, run `uv sync` from the repository root and
-configure `.env`. These examples start the backend when you sign in. They use
-`0.0.0.0` so other devices on the local network can connect; use `127.0.0.1`
-instead if the backend should only be available on this computer.
+configure `.env`. These examples start the backend when you sign in. They bind
+to `127.0.0.1` so the backend is only reachable from this computer or through
+Tailscale Serve; use `0.0.0.0` only if other local network devices must connect
+directly.
 
 On Windows, open PowerShell in the repository root:
 
@@ -372,7 +375,7 @@ cat > "$plist" <<EOF
     <string>-m</string>
     <string>deepfind.web_api</string>
     <string>--host</string>
-    <string>0.0.0.0</string>
+    <string>127.0.0.1</string>
     <string>--port</string>
     <string>62000</string>
   </array>

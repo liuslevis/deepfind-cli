@@ -5,10 +5,11 @@ import json
 import logging
 import os
 import secrets
+import time
 from pathlib import Path
 import torch
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +27,16 @@ from .web_models import (
 )
 from .config import SettingsError, _load_dotenv
 from .web_service import DeepFindWebService
+from .web_session import (
+    SESSION_COOKIE,
+    SESSION_TTL_SECONDS,
+    is_same_origin_request,
+    issue_session,
+    session_cookie_secure,
+    verify_session,
+)
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Load .env file at module import time
 _load_dotenv()
@@ -44,13 +55,21 @@ def _configured_token() -> str:
     return (os.environ.get("DEEPFIND_WEB_TOKEN") or "").strip()
 
 
-def require_auth(authorization: str = Header(default="")) -> None:
+def require_auth(request: Request) -> None:
     token = _configured_token()
     if not token:
         return
-    provided = authorization.removeprefix("Bearer ").strip()
-    if not provided or not secrets.compare_digest(provided, token):
+    authorization = request.headers.get("authorization") or ""
+    if authorization[:7].lower() == "bearer ":
+        provided = authorization[7:].strip()
+        if provided and secrets.compare_digest(provided.encode("utf-8"), token.encode("utf-8")):
+            return
         raise HTTPException(status_code=401, detail="unauthorized")
+    if verify_session(request.cookies.get(SESSION_COOKIE), token, time.time()):
+        if request.method in _SAFE_METHODS or is_same_origin_request(request):
+            return
+        raise HTTPException(status_code=403, detail="cross-origin request rejected")
+    raise HTTPException(status_code=401, detail="unauthorized")
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -110,6 +129,39 @@ def build_app(service: DeepFindWebService | None = None) -> FastAPI:
             requires_token=requires_token,
         )
 
+    @app.post("/api/session", status_code=204)
+    def create_session(request: Request) -> Response:
+        token = _configured_token()
+        response = Response(status_code=204)
+        if not token:
+            return response
+        authorization = request.headers.get("authorization") or ""
+        provided = authorization[7:].strip() if authorization[:7].lower() == "bearer " else ""
+        if not provided or not secrets.compare_digest(provided.encode("utf-8"), token.encode("utf-8")):
+            raise HTTPException(status_code=401, detail="unauthorized")
+        response.set_cookie(
+            SESSION_COOKIE,
+            issue_session(token, time.time()),
+            max_age=SESSION_TTL_SECONDS,
+            path="/",
+            secure=session_cookie_secure(),
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
+    @app.delete("/api/session", status_code=204)
+    def delete_session() -> Response:
+        response = Response(status_code=204)
+        response.delete_cookie(
+            SESSION_COOKIE,
+            path="/",
+            secure=session_cookie_secure(),
+            httponly=True,
+            samesite="strict",
+        )
+        return response
+
     @app.get("/api/chats", response_model=ChatListResponse)
     def list_chats(_auth: None = Depends(require_auth)) -> ChatListResponse:
         return ChatListResponse(
@@ -167,7 +219,7 @@ def build_app(service: DeepFindWebService | None = None) -> FastAPI:
         )
 
     @app.get("/api/files")
-    def get_file(path: str = Query(...)) -> FileResponse:
+    def get_file(path: str = Query(...), _auth: None = Depends(require_auth)) -> FileResponse:
         try:
             resolved = app.state.service.resolve_file_path(path)
         except ValueError as exc:
@@ -182,7 +234,7 @@ def build_app(service: DeepFindWebService | None = None) -> FastAPI:
         return FileResponse(resolved)
 
     @app.get("/api/rag/files")
-    def get_rag_file(citation: str = Query(...)) -> FileResponse:
+    def get_rag_file(citation: str = Query(...), _auth: None = Depends(require_auth)) -> FileResponse:
         try:
             resolved = app.state.service.resolve_rag_document(citation)
         except ValueError as exc:
