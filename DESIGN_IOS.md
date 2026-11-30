@@ -1493,3 +1493,38 @@ M-11～M-14 采集的原始样本按 B.0 加入 Fixtures，并先写成失败的
 | 沙箱 iframe（没有 `allow-same-origin`）加载 `/api/files` 时，iframe 自身的导航请求携带 `SameSite=Strict` Cookie | M-08 |
 | XcodeGen `project.yml` 能生成可构建的工程（Windows 上无法验证） | P4 |
 | 所用 Apple 开发者账号类型是否支持 App Group 与共享 Keychain 的签名 | P4 之前 |
+
+## 附录 C：Mac 待办（TODO）
+
+PC 上已完成并提交：P0～P3，`DeepFindKit` 在 Docker `swift:6.0` 中 62 个测试全绿；P4 的工程与源码已写好，但只做过 `swiftc -parse` 语法检查，未编译。以下事项在 Mac 上完成。
+
+### C.1 仓库设置
+
+- [ ] `.gitignore` 增加 `ios/*.xcodeproj/`、`ios/Config/Local.xcconfig`、`ios/DeepFindKit/.build/`、`ios/DeepFindKit/.swiftpm/`（PC 上受内容策略限制无法修改）。
+- [ ] 确认 Apple 开发者账号支持 App Group 与共享 Keychain，并在开发者后台注册 App Group。
+- [ ] `cp ios/Config/Local.example.xcconfig ios/Config/Local.xcconfig`，填写 `DEVELOPMENT_TEAM`、`DF_BUNDLE_ID`、`DF_APP_GROUP`、`DF_KEYCHAIN_GROUP`。
+
+### C.2 构建与测试（P4）
+
+- [ ] `brew install xcodegen`
+- [ ] `cd ios/DeepFindKit && swift test`：在 macOS 上首次运行 K-32（`URLSessionTransportTests`）和 K-33（`ItemProviderLoaderTests`）。
+- [ ] `cd ios && xcodegen generate`，修复 `project.yml` 的问题（Info.plist、entitlements、scheme、测试 target 的 `TEST_HOST`）。
+- [ ] 修复编译错误，重点检查：
+  - `WebContainer.swift` 中 `WKNavigationDelegate`、`WKDownloadDelegate` 的 async 方法签名，以及 `@MainActor` 隔离的警告；
+  - `SessionCookieInstaller.swift` 中 `WKHTTPCookieStore` 和 `WKWebsiteDataStore` 的 async API；
+  - `DeepFindApp.swift` 中 `onChange(of:)` 的用法（iOS 16 部署目标）。
+- [ ] `xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS -destination 'platform=iOS Simulator,name=iPhone 16'`，确认 A-01～A-09 全绿。
+  - A-01 在模拟器中可能因签名缺少 access group 返回 `-34018`，需要时改为无 access group 运行。
+  - A-02 验证 `HTTPCookie.cookies(withResponseHeaderFields:for:)` 是否保留 `HttpOnly`，以及能否解析 `Max-Age`（失败时 `expiresDate` 为 nil，每次回到前台都会重新换取 Cookie）。
+- [ ] E-01～E-04 已在 `DeepFindKit` 的 `ShareComposerTests` 中覆盖；如需要，再为 `ShareViewModel` 补充 target 测试。
+
+### C.3 真机（P5）
+
+- [ ] 电脑上执行 `tailscale serve --bg 62000`；完成 M-01～M-04，把观察到的 `Host`、`X-Forwarded-Host`、`Sec-Fetch-Site` 补充到 B.1.2；必要时设置 `DEEPFIND_TRUSTED_ORIGINS`。
+- [ ] 完成 M-05～M-17。
+- [ ] 用 DEBUG 构建的“导出原始分享”采集 YouTube、Bilibili、小红书的样本，按 B.0 加入 Fixtures 并补充 K 回归用例。
+- [ ] 确认沙箱 iframe 中幻灯片的加载与翻页（M-08）。旧的幻灯片产物没有 postMessage 翻页桥，需要重新生成。
+
+### C.4 已知注意事项
+
+- Windows 上执行 `npm run build` 时，如果 esbuild 报 “Access is denied”，可以把 `TEMP`/`TMP` 指向仓库内的目录（例如 `web\node_modules\.tmp-build`）。
