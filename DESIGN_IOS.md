@@ -193,10 +193,10 @@ struct DeepFindConfiguration: Codable {
 }
 ```
 
-App Group 中还可以保存：
+App Group 中还可以保存最近的分享记录（最多保留 20 条，按 `createdAt` 倒序）：
 
 ```swift
-struct LastSharedChat: Codable {
+struct SharedChatRecord: Codable {
     let chatID: String
     let state: SubmissionState
     let createdAt: Date
@@ -204,15 +204,20 @@ struct LastSharedChat: Codable {
 
 enum SubmissionState: String, Codable {
     case chatCreated
-    case streamStarted
-    case completed
+    case accepted
     case failed
 }
 ```
 
+扩展与主 App 可能同时读写，写入时使用 `NSFileCoordinator` 或以单个 JSON 文件原子替换，不要依赖多个 `UserDefaults` key 拼合状态。
+
+`completed` 不在 App Group 中记录：扩展在受理后即关闭，最终状态以服务端 chat 为准。
+
 ### 6.2 Token
 
-`DEEPFIND_WEB_TOKEN` 对应的 Token 存储在 App 与 Share Extension 共享的 Keychain access group 中。
+`DEEPFIND_WEB_TOKEN` 对应的 Token 存储在 App 与 Share Extension 共享的 Keychain access group 中，可访问性为 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`，不随备份迁移到其他设备。
+
+Token 只由原生代码使用：Share Extension 用它发送 `Authorization: Bearer`，主 App 用它换取 Web 会话 Cookie（见 7.3）。Token 本身不进入 WKWebView。
 
 禁止将 Token 放入：
 
@@ -220,6 +225,7 @@ enum SubmissionState: String, Codable {
 - App Group 普通文件；
 - URL 查询参数；
 - WKWebView 初始 URL；
+- WKWebView 的 Local Storage、JavaScript 或非 HttpOnly Cookie；
 - 日志；
 - 剪贴板。
 
@@ -237,18 +243,22 @@ Apple 提供共享 Keychain access group 机制：
 2. 输入 DeepFind Token。
 3. 调用 `GET /api/health`。
 4. 若 `requires_token=true`，携带 Token 调用 `GET /api/chats` 验证。
-5. 成功后保存配置并进入 WKWebView。
+5. 调用 `POST /api/session` 换取会话 Cookie 并写入 WKWebView（见 7.3）。
+6. 成功后保存配置并进入 WKWebView。
 
 Base URL 必须满足：
 
 - scheme 为 `https`；
 - 不包含用户名或密码；
-- 不包含 query 或 fragment；
-- host 属于用户确认的 tailnet 地址。
+- 不包含 path（或仅为 `/`）、query 或 fragment；
+- host 以 `.ts.net` 结尾；
+- 首次连接时向用户展示完整 host 并要求确认，确认后固定保存；之后 host 变化需要重新确认。
+
+若需要支持 Tailscale 自定义域名，作为显式的高级选项，不放宽默认校验。
 
 ### 7.2 WKWebView 配置
 
-使用持久化的 `WKWebsiteDataStore.default()`，保留 Web 登录状态、Local Storage 和 PWA 数据。
+使用持久化的 `WKWebsiteDataStore.default()`，保留会话 Cookie 和 PWA 数据。
 
 WKWebView 仅允许在配置的 DeepFind origin 内部导航：
 
@@ -261,49 +271,77 @@ https://<machine>.<tailnet>.ts.net
 | 目标 | 行为 |
 | --- | --- |
 | DeepFind 同源 URL | WKWebView 内打开 |
-| DeepFind `/api/files`、RAG 文件 | 交给下载处理 |
+| DeepFind `/api/files`、`/api/rag/files` | 交给 `WKDownload` 处理；请求依赖会话 Cookie 鉴权 |
 | 外部 HTTP/HTTPS 引用 | 使用系统浏览器打开 |
 | 未知 scheme | 拒绝 |
-| Token 出现在 URL | 拒绝并记录安全错误 |
+| Token 出现在 URL | 拒绝并记录安全错误（日志不含 Token 值） |
 
-### 7.3 Web Token 注入
+### 7.3 Web 会话 Cookie
 
-当前 Web UI 从 Local Storage 的 `deepfind_auth_token` 读取 Token。原生 App 可以在受信任的 DeepFind origin 中注入一个 document-start `WKUserScript`：
-
-```javascript
-localStorage.setItem("deepfind_auth_token", "<encoded-token>");
-```
-
-实现必须满足：
-
-- 仅为配置的 DeepFind origin 注入；
-- 使用 JSON 编码生成 JavaScript 字符串，不能字符串拼接；
-- 不注册允许网页读取 Keychain 的通用 message handler；
-- Token 变更后重新生成 WKWebView configuration；
-- 清除配置时同时清除对应网站数据。
-
-注入后，现有 Web API 客户端会继续发送：
+不向网页注入 Token。服务端新增会话端点，用 Token 换取 HttpOnly Cookie：
 
 ```http
+POST /api/session
 Authorization: Bearer <token>
 ```
 
-如果不实现注入，用户也可以在 WKWebView 中手动输入一次 Token，但主 App 与 Share Extension 会形成两份凭证状态，不推荐。
+```http
+HTTP/1.1 204 No Content
+Set-Cookie: deepfind_session=<signed>; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000
+```
 
-### 7.4 打开最近分享
+```http
+DELETE /api/session
+```
+
+服务端要求：
+
+- `deepfind_session` 是服务端签名值（例如以 `DEEPFIND_WEB_TOKEN` 派生的密钥对过期时间做 HMAC），不包含 Token 原文；更换 `DEEPFIND_WEB_TOKEN` 后旧会话自动失效。
+- `require_auth` 接受 `Authorization: Bearer` 或有效的 `deepfind_session` Cookie。
+- 以 Cookie 鉴权的非 GET 请求必须校验 `Origin` 与服务地址同源，防止 CSRF。
+- `/api/files` 与 `/api/rag/files` 接入 `require_auth`。这两个端点目前没有鉴权，tailnet 内任何设备都能读取仓库文件和 RAG 文档。
+- `DELETE /api/session` 清除 Cookie。
+
+原生 App 流程：
+
+1. 用 `URLSession` 携带 Keychain 中的 Token 调用 `POST /api/session`。
+2. 从响应中取出 `deepfind_session`，通过 `WKWebsiteDataStore.default().httpCookieStore.setCookie` 写入 WKWebView。
+3. 之后加载 DeepFind origin。
+4. Token 变更或 Web 返回 `401` 时，重新执行步骤 1，然后 `reload()`。
+5. 清除配置时调用 `DELETE /api/session`，并清除该 origin 的网站数据。
+
+不注册允许网页读取 Keychain 或请求 Token 的 message handler。
+
+Web UI 同步调整（Safari PWA 同样适用）：
+
+- 登录表单把用户输入的 Token 提交到 `POST /api/session`，不再写入 Local Storage。
+- 启动时若发现旧的 `deepfind_auth_token`，先用它换取 Cookie，然后删除该 key。
+- API 请求依赖 Cookie，不再手动添加 `Authorization` 头。
+
+### 7.4 HTML 产物隔离
+
+当前幻灯片产物 iframe 使用 `sandbox="allow-scripts allow-same-origin"`，加载同源 `/api/files` 的 HTML。HTML 由 LLM 或工具生成，同源执行时可以带着会话 Cookie 调用任意 API。
+
+要求：
+
+- iframe 去掉 `allow-same-origin`，只保留 `allow-scripts`。
+- `/api/files` 返回 HTML 时附加 `Content-Security-Policy: sandbox allow-scripts`，使用户直接打开时也运行在 opaque origin 中；`SameSite=Strict` Cookie 不会随其请求发送。
+- 当前通过 `iframe.contentDocument` 转发滚轮翻页的逻辑改为 `postMessage`，并在接收端校验消息格式。
+
+### 7.5 打开最近分享
 
 App 进入前台时：
 
-1. 从 App Group 读取 `LastSharedChat`。
-2. 与 App 已处理的最后一个 chat ID 比较。
-3. 若为新分享，加载：
+1. 从 App Group 读取分享记录。
+2. 找出 `createdAt` 最新、状态为 `accepted` 且尚未展示过的记录。
+3. 若存在，加载：
 
 ```text
 /?chat=<chat_id>
 ```
 
 4. Web UI 打开对应对话。
-5. 原生层记录该 chat 已展示，但不删除分享历史。
+5. 原生层记录该 chat 已展示，但不删除分享历史。连续多次分享时只自动打开最新一条，其余在 Web 聊天列表中可见。
 
 ## 8. Share Extension
 
@@ -352,6 +390,7 @@ struct NormalizedShare {
 - URL 之外的非空文本作为标题或原始文案候选。
 - 无法可靠识别标题时省略标题，不猜测。
 - 多个不同 URL 时展示选择界面，默认选择第一个。
+- 原始分享文案超过 4000 字符时截断并标注“（已截断）”，保证最终 `content` 不超过服务端上限 20000 字符。
 
 ### 8.4 Prompt
 
@@ -374,6 +413,8 @@ struct NormalizedShare {
 ```
 
 字段为空时整段省略，不发送“未知”占位符。
+
+服务端会把以 `/` 开头的消息当作斜杠命令处理。用户编辑后的要求若以 `/` 开头，扩展应提示并阻止提交，或在前面加上普通文字。
 
 ### 8.5 提交流程
 
@@ -400,21 +441,34 @@ Content-Type: application/json
 {
   "content": "请解析并总结这个视频……",
   "mode": "fast",
-  "model_target": "deepseek",
-  "research_mode": "research"
+  "research_mode": "research",
+  "selected_tools": ["<默认启用的工具>"]
 }
 ```
 
-扩展处理以下 SSE 事件：
+- 不发送 `model_target`，使用服务端默认模型，避免与服务端默认值漂移。
+- 必须显式发送 `selected_tools`。服务端收到 `null` 时会启用全部工具，与 Web 默认关闭 `x_search`、`gen_*`、`xhs_*` 等工具的行为不一致。
+- 默认工具规则目前只在 Web 的 `defaultSelectedTools` 中实现。Phase 1 将其下沉为服务端 `ToolOption.default_enabled`，Web 与扩展都从 `GET /api/chats` 的 `tools` 中读取，不各自维护一份列表。
+
+受理判定：
+
+服务端在返回 HTTP 响应前，已同步保存 user 消息并启动后台工作线程。因此：
+
+- 收到 HTTP `200` 且 `Content-Type` 为 `text/event-stream`，即视为已受理，保存 `accepted`；
+- 不等待 `run_started`。Chat 模式和斜杠命令不会发出该事件；
+- 非 `200` 响应保存 `failed` 并展示具体错误。
+
+受理后扩展可以继续短暂读取 SSE，用于展示状态：
 
 | 事件 | 行为 |
 | --- | --- |
-| `run_started` | 保存 `streamStarted`，任务已被后端接受 |
-| `answer_final` | 保存 `completed` |
-| `error` | 保存 `failed` 并展示具体错误 |
+| `error` | 展示具体错误，并将记录标记为 `failed` |
 | `done` | 正常结束读取 |
+| 其他事件 | 忽略 |
 
-收到 `run_started` 后，用户即可关闭分享窗口。当前后端会在独立工作线程中继续执行，并在完成后将 assistant 消息写入现有 ChatStore。
+受理后用户即可关闭分享窗口。当前后端会在独立工作线程中继续执行，并在完成后将 assistant 消息写入现有 ChatStore。服务重启会中断执行中的查询（见 9.2 的 `running`）。
+
+扩展使用 `URLSessionConfiguration.ephemeral`，不缓存响应和 Cookie。
 
 仅收到 HTTP `200` 不代表查询完成。
 
@@ -444,11 +498,10 @@ Content-Type: application/json
 
 Web 启动顺序：
 
-1. 读取 `chat` 参数。
-2. 调用 `GET /api/chats`。
-3. 若目标 chat 存在，调用 `GET /api/chats/{chat_id}`。
-4. 若不存在，显示错误并回退到聊天列表。
-5. 打开成功后使用 `history.replaceState` 移除一次性参数。
+1. 读取 `chat` 参数，校验格式 `^chat_[a-zA-Z0-9_-]{1,64}$`，不合法时忽略。
+2. 直接调用 `GET /api/chats/{chat_id}`。
+3. 返回 `404` 时显示错误并回退到聊天列表。
+4. 打开成功后使用 `history.replaceState` 移除一次性参数。
 
 ### 9.2 获取后台结果
 
@@ -458,6 +511,15 @@ Share Extension 关闭后，WKWebView 不能接续原 SSE。Web UI 通过以下�
 GET /api/chats/{chat_id}
 ```
 
+服务端在响应中增加内存计算字段 `running: bool`：服务端为执行中的 chat ID 维护一个内存集合，工作线程开始时加入，结束时（含异常）移除。该字段不写入 ChatStore，不改变存储结构。
+
+```json
+{
+  "chat": { "...": "..." },
+  "running": true
+}
+```
+
 刷新时机：
 
 - App/WKWebView 首次打开指定 chat；
@@ -465,9 +527,15 @@ GET /api/chats/{chat_id}
 - window 获得 `focus`；
 - 原生 App 回到前台；
 - 用户手动刷新；
-- 当前 chat 只有 user 消息时，每 3 秒轮询一次，最多 2 分钟。
+- `running=true` 时轮询，间隔从 3 秒退避到 30 秒，页面不可见时暂停。
 
-检测到 assistant 消息后立即停止轮询。
+状态展示：
+
+| 条件 | 展示 |
+| --- | --- |
+| `running=true` | 处理中 |
+| 最后一条为 assistant 消息 | 停止轮询，展示结果 |
+| `running=false` 且最后一条为 user 消息 | 停止轮询，提示“查询已中断（服务可能已重启）”，提供重新发送按钮 |
 
 这些改动同时适用于 Safari PWA。
 
@@ -478,6 +546,7 @@ GET /api/chats/{chat_id}
 允许的原生动作：
 
 - 加载 `/?chat=<chat_id>`；
+- 写入会话 Cookie；
 - 调用 `reload()`；
 - 监听导航状态；
 - 处理外部链接和下载。
@@ -513,29 +582,36 @@ Phase 1 每次分享创建新 chat：
 | Tailscale Serve 地址不可达 | 保留分享预览，允许重试 |
 | 未配置 Base URL | 引导先打开主 App |
 | 未配置 Token | 引导先打开主 App |
-| `401` | 提示 Token 无效 |
+| `401` | 提示 Token 无效；主 App 中先尝试重新换取会话 Cookie |
 | `400` | 展示后端具体错误 |
-| chat 创建成功但消息失败 | 保留 chat ID，允许用户确认后重试 |
+| chat 创建成功但消息失败 | 保留 chat ID；用户确认重试前先 `GET /api/chats/{chat_id}`，若 user 消息已存在则视为已受理，不再重发 |
+| 消息请求超时或连接中断（状态未知） | 同上，先查询 chat 再决定是否重发 |
 | 收到 SSE `error` | 标记失败，不伪装成成功 |
-| 扩展在 `run_started` 后被终止 | 后端继续执行，App 通过 chat ID 获取结果 |
-| App 找不到目标 chat | 刷新列表，仍不存在则显示已删除或不可用 |
+| 扩展在受理后被终止 | 后端继续执行，App 通过 chat ID 获取结果 |
+| 服务在执行中重启 | Web 根据 `running=false` 且无 assistant 消息提示已中断 |
+| App 找不到目标 chat | 显示已删除或不可用，回退到聊天列表 |
 | 分享图片或视频文件 | 明确提示 Phase 1 不支持文件上传 |
 
-自动重试必须避免重复发送同一消息。没有服务端幂等键时，不应在未知提交状态下自动重发。
+自动重试必须避免重复发送同一消息。没有服务端幂等键时，只能通过查询 chat 中是否已有该 user 消息来判断，不应在未知提交状态下直接重发。
+
+另外，若消息请求最终失败，扩展创建的空 chat 会留在列表中。用户放弃重试时，扩展调用 `DELETE /api/chats/{chat_id}` 清理。
 
 ## 12. 安全
 
-- DeepFind 只监听 `127.0.0.1:62000`。
-- 远程访问只通过 Tailscale Serve HTTPS。
+- DeepFind 只监听 `127.0.0.1:62000`；启动脚本默认值改为 `127.0.0.1`。
+- 远程访问只通过 Tailscale Serve HTTPS，Funnel 保持关闭。
 - 使用 Tailscale ACL 限制设备和用户。
-- DeepFind Bearer Token 继续启用。
-- Token 保存在共享 Keychain。
+- DeepFind Token 继续启用，所有 `/api/*`（`/api/health` 除外）均需鉴权，包括 `/api/files` 与 `/api/rag/files`。
+- Token 只保存在共享 Keychain（`ThisDeviceOnly`），只由原生代码使用。
+- WKWebView 只持有 HttpOnly、Secure、`SameSite=Strict` 的签名会话 Cookie，网页 JavaScript 无法读取。
+- Cookie 鉴权的非 GET 请求校验 `Origin`。
+- LLM/工具生成的 HTML 产物在 opaque origin 中运行，不能以用户身份调用 API。
 - WKWebView 只信任配置的 DeepFind origin。
 - 外部链接交给系统浏览器。
 - 禁止忽略 TLS 错误。
-- 禁止在日志中记录 Token、完整 prompt 或敏感 URL query。
+- 禁止在日志中记录 Token、会话 Cookie、完整 prompt 或敏感 URL query。
 - 禁止通过 query 参数向 Web 页面传递 Token。
-- Share Extension 使用原生 `URLSession`，不需要放宽 CORS。
+- Share Extension 使用原生 `URLSession`（ephemeral），不需要放宽 CORS。
 
 ## 13. 非目标
 
@@ -551,34 +627,41 @@ Phase 1 每次分享创建新 chat：
 
 ## 14. 实施顺序
 
-1. 将 DeepFind 后端限制为 `127.0.0.1:62000`。
-2. 配置 Tailscale Serve HTTPS，并验证 iPhone Safari 可以访问。
-3. 为 Web UI 实现 `?chat=`、前台刷新和处理中轮询。
-4. 创建 `DeepFindIOS` WKWebView 容器。
-5. 实现原生配置、共享 Keychain 和 Token 注入。
-6. 创建 Share Extension 和 App Group。
-7. 实现 NSItemProvider 归一化。
-8. 实现 chat 创建、SSE 提交和状态保存。
-9. 实现 App 前台打开最近分享。
-10. 完成真实 App 分享兼容测试。
+1. 将启动脚本默认绑定改为 `127.0.0.1`，后端限制为 `127.0.0.1:62000`。
+2. 服务端安全改动：`/api/files`、`/api/rag/files` 接入鉴权；新增 `POST/DELETE /api/session`；Cookie 鉴权与 `Origin` 校验；HTML 产物 CSP sandbox。
+3. Web UI 改用会话 Cookie，迁移旧 `deepfind_auth_token`；产物 iframe 去掉 `allow-same-origin`。
+4. 服务端增加 `running` 字段与 `ToolOption.default_enabled`。
+5. 配置 Tailscale Serve HTTPS，并验证 iPhone Safari 可以访问。
+6. 为 Web UI 实现 `?chat=`、前台刷新和基于 `running` 的轮询。
+7. 创建 `DeepFindIOS` WKWebView 容器。
+8. 实现原生配置、共享 Keychain 和会话 Cookie 写入。
+9. 创建 Share Extension 和 App Group。
+10. 实现 NSItemProvider 归一化。
+11. 实现 chat 创建、消息提交、受理判定和状态保存。
+12. 实现 App 前台打开最近分享。
+13. 完成真实 App 分享兼容测试。
 
 ## 15. 测试
 
 ### 15.1 Web
 
 - `?chat=<id>` 打开正确对话。
-- 无效 chat ID 显示明确错误。
+- 格式非法或不存在的 chat ID 显示明确错误。
 - 页面回到前台时刷新当前 chat。
-- 后台完成后轮询能够取得 assistant 消息。
+- `running=true` 时轮询，后台完成后能取得 assistant 消息。
+- `running=false` 且无 assistant 消息时显示“已中断”。
+- 登录后 Local Storage 中不存在 Token；旧 `deepfind_auth_token` 被迁移并删除。
+- 产物 iframe 中的脚本无法以用户身份调用 `/api/chats`。
 - Safari PWA 行为不回退。
 
 ### 15.2 iOS App
 
 - 首次配置成功后加载 Web UI。
-- Token 注入后 API 请求带有 Authorization header。
+- 写入会话 Cookie 后 API 请求通过鉴权，`/api/files` 下载可用。
+- 网页 JavaScript 无法读取 Token 或会话 Cookie。
 - App 重启后配置和登录状态保留。
+- 会话过期或 Token 更换后，App 自动重新换取 Cookie。
 - 外部链接在系统浏览器打开。
-- 非 DeepFind origin 无法读取注入 Token。
 - 回到前台后打开最近分享 chat。
 
 ### 15.3 Share Extension
@@ -588,17 +671,24 @@ Phase 1 每次分享创建新 chat：
 - Bilibili 标题和 URL 文本正确拆分。
 - 小红书短链接及 query 保持完整。
 - 普通文本可以提交。
+- 超长分享文案被截断，请求不因超过 20000 字符被拒绝。
+- 以 `/` 开头的要求被拦截。
+- 提交请求携带默认 `selected_tools`，不包含 `x_search`。
 - 图片或视频文件得到明确提示。
 - `401`、断网和 SSE `error` 可见。
-- 收到 `run_started` 后关闭扩展，最终回答仍写入 chat。
+- Chat 模式（无 `run_started`）也能判定为已受理。
+- 受理后关闭扩展，最终回答仍写入 chat。
+- 超时后重试不会产生重复 user 消息。
 
 ### 15.4 网络与安全
 
 - 未连接 Tailscale 时无法访问。
 - 未获 ACL 权限的设备无法访问。
-- DeepFind 端口不能从局域网直接访问。
+- DeepFind 端口不能从局域网直接访问（包括通过启动脚本启动时）。
+- 未鉴权请求访问 `/api/files`、`/api/rag/files` 返回 `401`。
+- 跨 origin 携带 Cookie 的 POST/DELETE 被拒绝。
 - TLS 错误不会被忽略。
-- Token 不出现在 URL、日志和普通 App Group 数据中。
+- Token 不出现在 URL、日志、Local Storage 和普通 App Group 数据中。
 
 ## 16. 验收标准
 
@@ -609,6 +699,7 @@ Phase 1 每次分享创建新 chat：
 - Share Extension 不需要等待最终回答。
 - App 下次打开时自动显示最近分享的 chat。
 - Web UI 可以刷新并显示后台完成的结果。
-- 不修改现有聊天数据结构。
+- 不修改现有聊天数据结构（`running` 为内存计算字段）。
 - 不新增 `/api/shares`。
-- Token 始终保存在共享 Keychain，且不进入 URL。
+- Token 始终保存在共享 Keychain，不进入 URL 或 WKWebView；Web 只持有 HttpOnly 会话 Cookie。
+- 所有文件下载端点均需鉴权。
