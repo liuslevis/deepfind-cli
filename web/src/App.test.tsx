@@ -102,6 +102,64 @@ describe("App", () => {
     vi.restoreAllMocks();
   });
 
+  it("requires authentication on first open when the server has a token", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/health") {
+        return jsonResponse({ status: "ok", requires_token: true });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Authenticate" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips authentication when the server token is empty", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/health") {
+        return jsonResponse({ status: "ok", requires_token: false });
+      }
+      if (url === "/api/chats") {
+        return jsonResponse({ chats: [] });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "New chat" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Authenticate" })).not.toBeInTheDocument();
+  });
+
+  it("returns to authentication when the saved token is rejected", async () => {
+    localStorage.setItem("deepfind_auth_token", "expired-token");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/health") {
+        return jsonResponse({ status: "ok", requires_token: true });
+      }
+      if (url === "/api/chats") {
+        return jsonResponse({ detail: "unauthorized" }, 401);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByRole("button", { name: "Authenticate" })).toBeInTheDocument();
+    expect(localStorage.getItem("deepfind_auth_token")).toBeNull();
+  });
+
   it("shows slash command autocomplete and resolves / to /list-tool on submit", async () => {
     let capturedBody = "";
     let chatsRequestCount = 0;

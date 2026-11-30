@@ -3,7 +3,17 @@ import { Children, isValidElement, memo, useEffect, useRef, useState } from "rea
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { checkHealth, createChat, deleteChat, getChat, getAuthToken, listChats, setAuthToken, streamChatMessage } from "./api";
+import {
+  checkHealth,
+  createChat,
+  deleteChat,
+  getChat,
+  getAuthToken,
+  HttpError,
+  listChats,
+  setAuthToken,
+  streamChatMessage,
+} from "./api";
 import type {
   ActivityPhase,
   ActivitySummary,
@@ -1764,6 +1774,10 @@ export default function App() {
         }
       } catch (error) {
         if (!cancelled) {
+          if (error instanceof HttpError && error.status === 401) {
+            setAuthToken(null);
+            setRequiresToken(true);
+          }
           setPageError(error instanceof Error ? error.message : "Failed to load chats");
         }
       } finally {

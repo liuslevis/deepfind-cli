@@ -13,6 +13,16 @@ const MALWARE_BLOCK_PAGE_MARKER =
 const SERVICE_UNAVAILABLE_MESSAGE =
   "The selected model service is currently unavailable. Try again later or switch to another model.";
 
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = "HttpError";
+  }
+}
+
 function normalizeErrorMessage(message: string, contentType = ""): string {
   const trimmed = message.trim();
   if (
@@ -88,7 +98,7 @@ async function readErrorMessage(response: Response): Promise<string> {
 
 async function readJson<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
+    throw new HttpError(await readErrorMessage(response), response.status);
   }
   return (await response.json()) as T;
 }
@@ -170,7 +180,7 @@ export async function deleteChat(chatId: string): Promise<void> {
     headers: authHeaders(),
   });
   if (!response.ok) {
-    throw new Error(await readErrorMessage(response));
+    throw new HttpError(await readErrorMessage(response), response.status);
   }
 }
 
@@ -198,7 +208,7 @@ export async function streamChatMessage(
     signal: options?.signal,
   });
   if (!response.ok || !response.body) {
-    throw new Error(await readErrorMessage(response));
+    throw new HttpError(await readErrorMessage(response), response.status);
   }
 
   const reader = response.body.getReader();
