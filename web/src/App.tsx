@@ -6,12 +6,14 @@ import remarkGfm from "remark-gfm";
 import {
   checkHealth,
   createChat,
+  createSession,
   deleteChat,
-  getChat,
-  getAuthToken,
+  getChatDetail,
   HttpError,
   listChats,
-  setAuthToken,
+  migrateLegacyToken,
+  nextPollDelayMs,
+  parseChatDeepLink,
   streamChatMessage,
 } from "./api";
 import type {
@@ -214,23 +216,18 @@ const FALLBACK_TOOL_OPTIONS: ToolOption[] = [
     parameters: ["file_paths", "title", "subject", "body", "to"],
   },
 ];
+function legacyDefaultEnabled(name: string): boolean {
+  if (name === "gen_img" || name === "gen_slides" || name === "zhihu_search" || name === "x_search") {
+    return false;
+  }
+  return !name.startsWith("xhs_") && !name.startsWith("boss_");
+}
+
+// The server decides via `default_enabled`; the name rule only covers the
+// offline fallback list and servers that predate the field.
 function defaultSelectedTools(tools: ToolOption[]): string[] {
   return tools
-    .filter((tool) => {
-      const name = tool.name;
-      if (
-        name === "gen_img" ||
-        name === "gen_slides" ||
-        name === "zhihu_search" ||
-        name === "x_search"
-      ) {
-        return false;
-      }
-      if (name.startsWith("xhs_") || name.startsWith("boss_")) {
-        return false;
-      }
-      return true;
-    })
+    .filter((tool) => tool.default_enabled ?? legacyDefaultEnabled(tool.name))
     .map((tool) => tool.name);
 }
 
@@ -1230,13 +1227,11 @@ function SlidesArtifact({ artifact }: { artifact: ArtifactLink }) {
       // Prevent the parent page from scrolling vertically
       e.preventDefault();
 
-      // Translate vertical wheel to left/right arrow keys inside the iframe
+      // Translate vertical wheel to left/right arrow keys inside the sandboxed iframe.
+      // The iframe has an opaque origin, so we can only reach it with postMessage.
       const iframe = el.querySelector("iframe");
-      const iframeDoc = iframe?.contentDocument;
-      if (iframeDoc) {
-        const key = e.deltaY > 0 ? "ArrowRight" : "ArrowLeft";
-        iframeDoc.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
-      }
+      const key = e.deltaY > 0 ? "ArrowRight" : "ArrowLeft";
+      iframe?.contentWindow?.postMessage({ type: "deepfind:slides-nav", key }, "*");
     };
 
     el.addEventListener("wheel", handleWheel, { passive: false });
@@ -1249,7 +1244,7 @@ function SlidesArtifact({ artifact }: { artifact: ArtifactLink }) {
         className="artifact-slides-iframe"
         src={artifact.url}
         title={artifact.label}
-        sandbox="allow-scripts allow-same-origin"
+        sandbox="allow-scripts"
       />
       <div className="artifact-slides-bar">
         <strong>{artifact.label}</strong>
@@ -1573,10 +1568,22 @@ export default function App() {
   const toolSelectRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollTargetRef = useRef<TranscriptScrollTarget | null>(null);
   const selectedChatIdRef = useRef<string | null>(selectedChatId);
+  const [serverRunningById, setServerRunningById] = useState<Record<string, boolean>>({});
+  const [pageVisible, setPageVisible] = useState(() => document.visibilityState !== "hidden");
+  const [pollTick, setPollTick] = useState(0);
+  const pollAttemptRef = useRef(0);
   const [slashCommandIndex, setSlashCommandIndex] = useState(0);
   const activeRuntime = selectedChatId ? chatRuntimeById[selectedChatId] : null;
   const activeMessages = activeRuntime?.messages ?? [];
   const sending = activeRuntime?.pending ?? false;
+  const selectedRunning = selectedChatId ? serverRunningById[selectedChatId] ?? false : false;
+  const lastActiveMessage = activeMessages[activeMessages.length - 1];
+  const showInterruptedNotice =
+    Boolean(activeRuntime) &&
+    !sending &&
+    !selectedRunning &&
+    !activeRuntime?.error &&
+    lastActiveMessage?.role === "user";
   const selectedTools = selectedChatId
     ? selectedToolsByChatId[selectedChatId] ?? defaultSelectedTools(toolOptions)
     : draftSelectedTools;
@@ -1655,6 +1662,7 @@ export default function App() {
           name: tool.name,
           description: tool.description?.trim() || fallback?.description || "",
           parameters: tool.parameters?.length ? tool.parameters : fallback?.parameters || [],
+          ...(typeof tool.default_enabled === "boolean" ? { default_enabled: tool.default_enabled } : {}),
         };
       });
       setToolOptions(normalizedTools);
@@ -1730,11 +1738,111 @@ export default function App() {
       return;
     }
 
-    const chat = await getChat(targetId);
+    const chat = await fetchChat(targetId);
     setCurrentChat(chat);
     ensureChatRuntime(chat.id, chat.messages.map(messageFromServer));
     setSelectedChatId(targetId);
     storageSetItem(STORAGE_KEY, targetId);
+  }
+
+  async function fetchChat(chatId: string): Promise<WebChatDetail> {
+    const { chat, running } = await getChatDetail(chatId);
+    setServerRunningById((current) =>
+      current[chatId] === running ? current : { ...current, [chatId]: running },
+    );
+    return chat;
+  }
+
+  async function loadInitialChats(isCancelled: () => boolean): Promise<void> {
+    const payload = await listChats();
+    if (isCancelled()) {
+      return;
+    }
+    const nextChats = payload.chats;
+    applyLocalModel(payload.local_model);
+    applyToolOptions(payload.tools);
+    setChats(nextChats);
+    pruneChatRuntimes(new Set(nextChats.map((chat) => chat.id)));
+
+    const deepLinkId = parseChatDeepLink(window.location.search);
+    if (deepLinkId) {
+      clearChatDeepLink();
+      try {
+        const chat = await fetchChat(deepLinkId);
+        if (isCancelled()) {
+          return;
+        }
+        setChats((current) => upsertSummary(current, summaryFromChat(chat)));
+        showLoadedChat(chat);
+        return;
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) {
+          throw error;
+        }
+        setPageError("Chat not found or has been deleted.");
+      }
+    }
+
+    const storedId = storageGetItem(STORAGE_KEY);
+    const targetId =
+      storedId && nextChats.some((chat) => chat.id === storedId) ? storedId : nextChats[0]?.id ?? null;
+    if (targetId) {
+      const chat = await fetchChat(targetId);
+      if (isCancelled()) {
+        return;
+      }
+      showLoadedChat(chat);
+    }
+  }
+
+  function showLoadedChat(chat: WebChatDetail) {
+    setCurrentChat(chat);
+    ensureChatRuntime(chat.id, chat.messages.map(messageFromServer));
+    setSelectedChatId(chat.id);
+    storageSetItem(STORAGE_KEY, chat.id);
+  }
+
+  function clearChatDeepLink() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete("chat");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }
+
+  // Pull the server copy of a chat that may still be running elsewhere (another
+  // tab, the share extension, or a stream that was cut off by backgrounding).
+  async function refreshChatFromServer(chatId: string): Promise<void> {
+    try {
+      const { chat, running } = await getChatDetail(chatId);
+      setServerRunningById((current) =>
+        current[chatId] === running ? current : { ...current, [chatId]: running },
+      );
+      setChatRuntimeById((current) => {
+        const runtime = current[chatId];
+        if (!runtime) {
+          return { ...current, [chatId]: createRuntime(chat.messages.map(messageFromServer)) };
+        }
+        if (runtime.pending || runtime.messages.length === chat.messages.length) {
+          return current;
+        }
+        return { ...current, [chatId]: { ...runtime, messages: chat.messages.map(messageFromServer) } };
+      });
+      setCurrentChat((current) => (current && current.id === chatId ? chat : current));
+      setChats((current) =>
+        current.some((item) => item.id === chatId) ? upsertSummary(current, summaryFromChat(chat)) : current,
+      );
+    } catch {
+      // Background refresh is best-effort; the next poll or focus event retries.
+    } finally {
+      setPollTick((tick) => tick + 1);
+    }
+  }
+
+  async function handleResendInterrupted() {
+    const lastMessage = activeMessages[activeMessages.length - 1];
+    if (!lastMessage || lastMessage.role !== "user") {
+      return;
+    }
+    await sendContent(lastMessage.content);
   }
 
   useEffect(() => {
@@ -1745,41 +1853,21 @@ export default function App() {
       setPageError(null);
       try {
         const health = await checkHealth();
-        if (health.requires_token && !getAuthToken()) {
-          setRequiresToken(true);
-          setLoading(false);
-          return;
+        if (health.requires_token) {
+          await migrateLegacyToken();
         }
-        setRequiresToken(false);
-        const payload = await listChats();
-        const nextChats = payload.chats;
         if (cancelled) {
           return;
         }
-        applyLocalModel(payload.local_model);
-        applyToolOptions(payload.tools);
-        setChats(nextChats);
-        pruneChatRuntimes(new Set(nextChats.map((chat) => chat.id)));
-        const storedId = storageGetItem(STORAGE_KEY);
-        const targetId =
-          storedId && nextChats.some((chat) => chat.id === storedId) ? storedId : nextChats[0]?.id ?? null;
-        if (targetId) {
-          const chat = await getChat(targetId);
-          if (cancelled) {
-            return;
-          }
-          setCurrentChat(chat);
-          ensureChatRuntime(chat.id, chat.messages.map(messageFromServer));
-          setSelectedChatId(targetId);
-          storageSetItem(STORAGE_KEY, targetId);
-        }
+        setRequiresToken(false);
+        await loadInitialChats(() => cancelled);
       } catch (error) {
         if (!cancelled) {
           if (error instanceof HttpError && error.status === 401) {
-            setAuthToken(null);
             setRequiresToken(true);
+          } else {
+            setPageError(error instanceof Error ? error.message : "Failed to load chats");
           }
-          setPageError(error instanceof Error ? error.message : "Failed to load chats");
         }
       } finally {
         if (!cancelled) {
@@ -1794,6 +1882,48 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    function refreshVisibleChat() {
+      const visible = document.visibilityState !== "hidden";
+      setPageVisible(visible);
+      if (!visible) {
+        return;
+      }
+      pollAttemptRef.current = 0;
+      const chatId = selectedChatIdRef.current;
+      if (chatId) {
+        void refreshChatFromServer(chatId);
+      }
+    }
+
+    document.addEventListener("visibilitychange", refreshVisibleChat);
+    window.addEventListener("focus", refreshVisibleChat);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshVisibleChat);
+      window.removeEventListener("focus", refreshVisibleChat);
+    };
+  }, []);
+
+  useEffect(() => {
+    pollAttemptRef.current = 0;
+  }, [selectedChatId]);
+
+  useEffect(() => {
+    if (!selectedChatId || !selectedRunning || sending || !pageVisible) {
+      return;
+    }
+    const chatId = selectedChatId;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "hidden") {
+        setPageVisible(false);
+        return;
+      }
+      pollAttemptRef.current += 1;
+      void refreshChatFromServer(chatId);
+    }, nextPollDelayMs(pollAttemptRef.current));
+    return () => window.clearTimeout(timer);
+  }, [selectedChatId, selectedRunning, sending, pageVisible, pollTick]);
 
   useEffect(() => {
     const pendingTarget = pendingScrollTargetRef.current;
@@ -1897,7 +2027,7 @@ export default function App() {
     try {
       queueTranscriptScroll("last-assistant-head");
       if (!chatRuntimeById[chatId]) {
-        const chat = await getChat(chatId);
+        const chat = await fetchChat(chatId);
         setCurrentChat(chat);
         ensureChatRuntime(chat.id, chat.messages.map(messageFromServer));
       } else {
@@ -2100,6 +2230,13 @@ export default function App() {
     }
 
     setComposerValue("");
+    await sendContent(content);
+  }
+
+  async function sendContent(content: string) {
+    if (sending || !content) {
+      return;
+    }
     setPageError(null);
 
     const controller = new AbortController();
@@ -2253,27 +2390,21 @@ export default function App() {
       e.preventDefault();
       const trimmed = tokenInput.trim();
       if (!trimmed) return;
-      setAuthToken(trimmed);
-      setTokenInput("");
-      setRequiresToken(false);
       setLoading(true);
+      setPageError(null);
       void (async () => {
         try {
-          const payload = await listChats();
-          setChats(payload.chats);
-          applyLocalModel(payload.local_model);
-          const first = payload.chats[0];
-          if (first) {
-            const chat = await getChat(first.id);
-            setCurrentChat(chat);
-            ensureChatRuntime(chat.id, chat.messages.map(messageFromServer));
-            setSelectedChatId(first.id);
-            storageSetItem(STORAGE_KEY, first.id);
-          }
+          await createSession(trimmed);
+          setTokenInput("");
+          setRequiresToken(false);
+          await loadInitialChats(() => false);
         } catch (err) {
-          setAuthToken(null);
           setRequiresToken(true);
-          setPageError(err instanceof Error ? err.message : "Authentication failed");
+          if (err instanceof HttpError && err.status === 401) {
+            setPageError("Invalid access token.");
+          } else {
+            setPageError(err instanceof Error ? err.message : "Authentication failed");
+          }
         } finally {
           setLoading(false);
         }
@@ -2402,6 +2533,21 @@ export default function App() {
               firstUserQuery={activeMessages.find((m) => m.role === "user")?.content}
             />
           ))}
+
+          {selectedRunning && !sending ? (
+            <div className="run-notice" role="status">
+              正在后台运行，完成后会自动显示结果…
+            </div>
+          ) : null}
+
+          {showInterruptedNotice ? (
+            <div className="run-notice run-notice--interrupted" role="alert">
+              <span>查询已中断（服务可能已重启）</span>
+              <button type="button" onClick={() => void handleResendInterrupted()}>
+                重新发送
+              </button>
+            </div>
+          ) : null}
 
           <div ref={bottomRef} />
         </section>

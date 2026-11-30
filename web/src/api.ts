@@ -7,7 +7,10 @@ import type {
   WebChatDetail,
 } from "./types";
 
-const TOKEN_KEY = "deepfind_auth_token";
+const LEGACY_TOKEN_KEY = "deepfind_auth_token";
+const CHAT_ID_PATTERN = /^chat_[a-zA-Z0-9_-]{1,64}$/;
+const POLL_BASE_DELAY_MS = 3000;
+const POLL_MAX_DELAY_MS = 30000;
 const MALWARE_BLOCK_PAGE_MARKER =
   "The URL you are attempting to access has been flagged for malware and blocked";
 const SERVICE_UNAVAILABLE_MESSAGE =
@@ -37,29 +40,20 @@ function normalizeErrorMessage(message: string, contentType = ""): string {
   return trimmed;
 }
 
-export function getAuthToken(): string | null {
+function readLegacyToken(): string | null {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(LEGACY_TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function setAuthToken(token: string | null): void {
+function removeLegacyToken(): void {
   try {
-    if (token) {
-      localStorage.setItem(TOKEN_KEY, token);
-    } else {
-      localStorage.removeItem(TOKEN_KEY);
-    }
+    localStorage.removeItem(LEGACY_TOKEN_KEY);
   } catch {
     /* ignore */
   }
-}
-
-function authHeaders(): Record<string, string> {
-  const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 async function readErrorMessage(response: Response): Promise<string> {
@@ -150,8 +144,56 @@ export async function checkHealth(): Promise<HealthResponse> {
   return readJson<HealthResponse>(response);
 }
 
+/** Exchange the access token for an HttpOnly session cookie; the token is never stored. */
+export async function createSession(token: string): Promise<void> {
+  const response = await fetch("/api/session", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) {
+    throw new HttpError(await readErrorMessage(response), response.status);
+  }
+}
+
+export async function deleteSession(): Promise<void> {
+  const response = await fetch("/api/session", { method: "DELETE" });
+  if (!response.ok) {
+    throw new HttpError(await readErrorMessage(response), response.status);
+  }
+}
+
+export type LegacyTokenMigration = "none" | "migrated" | "rejected" | "deferred";
+
+/** Older builds kept the token in localStorage; trade it for a cookie and delete it. */
+export async function migrateLegacyToken(): Promise<LegacyTokenMigration> {
+  const token = readLegacyToken();
+  if (!token) {
+    return "none";
+  }
+  try {
+    await createSession(token);
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 401) {
+      removeLegacyToken();
+      return "rejected";
+    }
+    return "deferred";
+  }
+  removeLegacyToken();
+  return "migrated";
+}
+
+export function parseChatDeepLink(search: string): string | null {
+  const chatId = new URLSearchParams(search).get("chat");
+  return chatId && CHAT_ID_PATTERN.test(chatId) ? chatId : null;
+}
+
+export function nextPollDelayMs(attempt: number): number {
+  return Math.min(POLL_BASE_DELAY_MS * 2 ** Math.max(0, attempt), POLL_MAX_DELAY_MS);
+}
+
 export async function listChats(): Promise<ChatListResponse> {
-  const response = await fetch("/api/chats", { headers: authHeaders() });
+  const response = await fetch("/api/chats");
   return readJson<ChatListResponse>(response);
 }
 
@@ -160,7 +202,6 @@ export async function createChat(title?: string): Promise<WebChatDetail> {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...authHeaders(),
     },
     body: JSON.stringify(title ? { title } : {}),
   });
@@ -168,16 +209,19 @@ export async function createChat(title?: string): Promise<WebChatDetail> {
   return payload.chat;
 }
 
+export async function getChatDetail(chatId: string): Promise<{ chat: WebChatDetail; running: boolean }> {
+  const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
+  const payload = await readJson<{ chat: WebChatDetail; running?: boolean }>(response);
+  return { chat: payload.chat, running: Boolean(payload.running) };
+}
+
 export async function getChat(chatId: string): Promise<WebChatDetail> {
-  const response = await fetch(`/api/chats/${chatId}`, { headers: authHeaders() });
-  const payload = await readJson<{ chat: WebChatDetail }>(response);
-  return payload.chat;
+  return (await getChatDetail(chatId)).chat;
 }
 
 export async function deleteChat(chatId: string): Promise<void> {
   const response = await fetch(`/api/chats/${chatId}`, {
     method: "DELETE",
-    headers: authHeaders(),
   });
   if (!response.ok) {
     throw new HttpError(await readErrorMessage(response), response.status);
@@ -202,7 +246,6 @@ export async function streamChatMessage(
     headers: {
       Accept: "text/event-stream",
       "Content-Type": "application/json",
-      ...authHeaders(),
     },
     body: JSON.stringify(payload),
     signal: options?.signal,

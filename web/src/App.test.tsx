@@ -108,6 +108,9 @@ describe("App", () => {
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", requires_token: true });
       }
+      if (url === "/api/chats") {
+        return jsonResponse({ detail: "unauthorized" }, 401);
+      }
       throw new Error(`Unexpected request: ${url}`);
     });
 
@@ -116,7 +119,7 @@ describe("App", () => {
     render(<App />);
 
     expect(await screen.findByRole("button", { name: "Authenticate" })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("skips authentication when the server token is empty", async () => {
@@ -145,6 +148,9 @@ describe("App", () => {
       const url = typeof input === "string" ? input : input.toString();
       if (url === "/api/health") {
         return jsonResponse({ status: "ok", requires_token: true });
+      }
+      if (url === "/api/session") {
+        return jsonResponse({ detail: "unauthorized" }, 401);
       }
       if (url === "/api/chats") {
         return jsonResponse({ detail: "unauthorized" }, 401);
@@ -2194,5 +2200,363 @@ describe("App", () => {
     }
 
     streamA.close();
+  });
+});
+
+describe("App session, deep links, and background runs", () => {
+  const T0 = "2026-03-22T00:00:00Z";
+
+  function userMessage(id: string, content: string) {
+    return { id, role: "user", content, created_at: T0, mode: "fast", sources: [], artifacts: [] };
+  }
+
+  function assistantMessage(id: string, content: string, artifacts: unknown[] = []) {
+    return { id, role: "assistant", content, created_at: T0, mode: "fast", sources: [], artifacts };
+  }
+
+  function chatPayload(id: string, title: string, messages: unknown[]) {
+    return { id, title, created_at: T0, updated_at: T0, messages };
+  }
+
+  function summary(id: string, title: string) {
+    return { id, title, created_at: T0, updated_at: T0, preview: "" };
+  }
+
+  function requestUrl(input: RequestInfo | URL): string {
+    return typeof input === "string" ? input : input.toString();
+  }
+
+  function countCalls(fetchMock: ReturnType<typeof vi.fn>, url: string): number {
+    return fetchMock.mock.calls.filter(([input, init]) => {
+      const method = ((init as RequestInit | undefined)?.method ?? "GET").toUpperCase();
+      return requestUrl(input as RequestInfo | URL) === url && method === "GET";
+    }).length;
+  }
+
+  function setVisibility(state: "visible" | "hidden") {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    window.history.replaceState(null, "", "/");
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(document, "visibilityState");
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("W-06 opens the chat from ?chat= and strips the parameter", async () => {
+    window.history.replaceState(null, "", "/?chat=chat_deep&keep=1");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_other", "Other")] });
+      if (url === "/api/chats/chat_deep") {
+        return jsonResponse({
+          chat: chatPayload("chat_deep", "Shared video", [
+            userMessage("m1", "Summarize this video"),
+            assistantMessage("m2", "Deep link answer"),
+          ]),
+          running: false,
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByText("Deep link answer")).toBeInTheDocument();
+    expect(countCalls(fetchMock, "/api/chats/chat_other")).toBe(0);
+    expect(window.location.search).toBe("?keep=1");
+    expect(localStorage.getItem("deepfind_selected_chat_id") ?? "chat_deep").toBe("chat_deep");
+  });
+
+  it("W-07 shows an error and falls back to the chat list when ?chat= is missing", async () => {
+    window.history.replaceState(null, "", "/?chat=chat_gone");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_a", "Alpha")] });
+      if (url === "/api/chats/chat_gone") return jsonResponse({ detail: "Chat not found" }, 404);
+      if (url === "/api/chats/chat_a") {
+        return jsonResponse({
+          chat: chatPayload("chat_a", "Alpha", [userMessage("m1", "Hi"), assistantMessage("m2", "Alpha answer")]),
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByText("Alpha answer")).toBeInTheDocument();
+    expect(screen.getByText("Chat not found or has been deleted.")).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("W-08 polls a running chat after 3s and doubles the interval", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_run", "Running")] });
+      if (url === "/api/chats/chat_run") {
+        return jsonResponse({ chat: chatPayload("chat_run", "Running", [userMessage("m1", "Long job")]), running: true });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await screen.findByText("Long job");
+    await screen.findByText(/正在后台运行/);
+    const base = countCalls(fetchMock, "/api/chats/chat_run");
+    expect(base).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(countCalls(fetchMock, "/api/chats/chat_run")).toBe(1);
+    await vi.advanceTimersByTimeAsync(200);
+    await waitFor(() => expect(countCalls(fetchMock, "/api/chats/chat_run")).toBe(2));
+
+    await vi.advanceTimersByTimeAsync(5_700);
+    expect(countCalls(fetchMock, "/api/chats/chat_run")).toBe(2);
+    await vi.advanceTimersByTimeAsync(400);
+    await waitFor(() => expect(countCalls(fetchMock, "/api/chats/chat_run")).toBe(3));
+    expect(screen.queryByText("查询已中断（服务可能已重启）")).not.toBeInTheDocument();
+  });
+
+  it("W-09 does not poll while hidden and refreshes as soon as the page is visible", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_run", "Running")] });
+      if (url === "/api/chats/chat_run") {
+        return jsonResponse({ chat: chatPayload("chat_run", "Running", [userMessage("m1", "Long job")]), running: true });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await screen.findByText("Long job");
+    await screen.findByText(/正在后台运行/);
+
+    setVisibility("hidden");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(countCalls(fetchMock, "/api/chats/chat_run")).toBe(1);
+
+    setVisibility("visible");
+    await waitFor(() => expect(countCalls(fetchMock, "/api/chats/chat_run")).toBe(2));
+  });
+
+  it("W-10 stops polling and renders the answer once the run finishes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let detailCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_run", "Running")] });
+      if (url === "/api/chats/chat_run") {
+        detailCalls += 1;
+        if (detailCalls === 1) {
+          return jsonResponse({ chat: chatPayload("chat_run", "Running", [userMessage("m1", "Long job")]), running: true });
+        }
+        return jsonResponse({
+          chat: chatPayload("chat_run", "Running", [userMessage("m1", "Long job"), assistantMessage("m2", "Finished answer")]),
+          running: false,
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    await screen.findByText("Long job");
+    await screen.findByText(/正在后台运行/);
+
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(await screen.findByText("Finished answer")).toBeInTheDocument();
+    expect(screen.queryByText(/正在后台运行/)).not.toBeInTheDocument();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(detailCalls).toBe(2);
+  });
+
+  it("W-11 shows the interrupted notice and resends the last question", async () => {
+    let streamBody = "";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_int", "Interrupted")] });
+      if (url === "/api/chats/chat_int") {
+        return jsonResponse({ chat: chatPayload("chat_int", "Interrupted", [userMessage("m1", "Lost question")]), running: false });
+      }
+      if (url === "/api/chats/chat_int/messages/stream") {
+        streamBody = String(init?.body ?? "");
+        return streamResponse([
+          {
+            type: "answer_final",
+            data: { answer_markdown: "Recovered answer", sources: [], artifacts: [], mode: "fast" },
+          },
+          { type: "done", data: { chat_id: "chat_int" } },
+        ]);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    expect(await screen.findByText("查询已中断（服务可能已重启）")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "重新发送" }));
+
+    await waitFor(() => expect(streamBody).not.toBe(""));
+    expect(JSON.parse(streamBody)).toMatchObject({ content: "Lost question" });
+    expect(await screen.findAllByText("Recovered answer")).not.toHaveLength(0);
+    expect(screen.queryByText("查询已中断（服务可能已重启）")).not.toBeInTheDocument();
+  });
+
+  it("W-12/W-13 sandboxes slides and navigates them with postMessage only", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats") return jsonResponse({ chats: [summary("chat_s", "Slides")] });
+      if (url === "/api/chats/chat_s") {
+        return jsonResponse({
+          chat: chatPayload("chat_s", "Slides", [
+            userMessage("m1", "Make slides"),
+            assistantMessage("m2", "Here is the deck", [
+              { kind: "slides", label: "deck.html", path: "C:/tmp/deck.html", url: "/api/files?path=deck" },
+            ]),
+          ]),
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<App />);
+    await screen.findByText("Here is the deck");
+
+    const iframe = await screen.findByTitle("deck.html");
+    expect(iframe.getAttribute("sandbox")).toBe("allow-scripts");
+
+    const contentDocumentGetter = vi.fn(() => null);
+    Object.defineProperty(iframe, "contentDocument", { configurable: true, get: contentDocumentGetter });
+    const postMessage = vi.fn();
+    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => ({ postMessage }) });
+
+    const bubble = container.querySelector(".artifact-slides-bubble")!;
+    fireEvent.wheel(bubble, { deltaY: 120 });
+    fireEvent.wheel(bubble, { deltaY: -120 });
+
+    expect(postMessage).toHaveBeenNthCalledWith(1, { type: "deepfind:slides-nav", key: "ArrowRight" }, "*");
+    expect(postMessage).toHaveBeenNthCalledWith(2, { type: "deepfind:slides-nav", key: "ArrowLeft" }, "*");
+    expect(contentDocumentGetter).not.toHaveBeenCalled();
+  });
+
+  it("W-14 logs in through POST /api/session without storing the token", async () => {
+    let authenticated = false;
+    let sessionAuth: string | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: true });
+      if (url === "/api/session" && method === "POST") {
+        sessionAuth = new Headers(init?.headers).get("Authorization");
+        authenticated = true;
+        return new Response(null, { status: 204 });
+      }
+      if (url === "/api/chats") {
+        if (new Headers(init?.headers).has("Authorization")) {
+          throw new Error("Authorization header must not be sent after login");
+        }
+        return authenticated ? jsonResponse({ chats: [] }) : jsonResponse({ detail: "unauthorized" }, 401);
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    await userEvent.type(await screen.findByPlaceholderText("Paste your token"), "secret-token");
+    await userEvent.click(screen.getByRole("button", { name: "Authenticate" }));
+
+    expect(await screen.findByRole("heading", { name: "New chat" })).toBeInTheDocument();
+    expect(sessionAuth).toBe("Bearer secret-token");
+    for (let index = 0; index < localStorage.length; index += 1) {
+      expect(localStorage.getItem(localStorage.key(index)!)).not.toContain("secret-token");
+    }
+  });
+
+  it("W-14 keeps the login form and reports an invalid token", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: true });
+      if (url === "/api/session" && method === "POST") return jsonResponse({ detail: "unauthorized" }, 401);
+      if (url === "/api/chats") return jsonResponse({ detail: "unauthorized" }, 401);
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    await userEvent.type(await screen.findByPlaceholderText("Paste your token"), "wrong");
+    await userEvent.click(screen.getByRole("button", { name: "Authenticate" }));
+
+    expect(await screen.findByText("Invalid access token.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Authenticate" })).toBeInTheDocument();
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("W-15 uses the server default_enabled flag over the name rule", async () => {
+    let capturedBody = "";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/health") return jsonResponse({ status: "ok", requires_token: false });
+      if (url === "/api/chats" && method === "GET") {
+        return jsonResponse({
+          chats: [],
+          tools: [
+            { name: "web_search", description: "Search the web.", parameters: ["query"], default_enabled: false },
+            { name: "gen_img", description: "Generate an image.", parameters: ["prompt"], default_enabled: true },
+            { name: "xhs_search", description: "Search Xiaohongshu.", parameters: ["query"] },
+          ],
+        });
+      }
+      if (url === "/api/chats" && method === "POST") {
+        return jsonResponse({ chat: chatPayload("chat_1", "New chat", []) });
+      }
+      if (url === "/api/chats/chat_1/messages/stream") {
+        capturedBody = String(init?.body ?? "");
+        return streamResponse([
+          { type: "answer_final", data: { answer_markdown: "ok", sources: [], artifacts: [], mode: "fast" } },
+          { type: "done", data: { chat_id: "chat_1" } },
+        ]);
+      }
+      throw new Error(`Unexpected request: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    const toolsButton = await screen.findByRole("button", { name: "Tools" });
+    await waitFor(() => expect(toolsButton).toHaveTextContent("Tools 1"));
+    await userEvent.type(screen.getByLabelText("Ask DeepFind"), "Draw a cat");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    await waitFor(() => expect(capturedBody).not.toBe(""));
+    expect(JSON.parse(capturedBody)).toMatchObject({ selected_tools: ["gen_img"] });
   });
 });

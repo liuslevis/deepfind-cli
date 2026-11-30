@@ -45,6 +45,7 @@ export interface ToolOption {
   name: string;
   description: string;
   parameters: string[];
+  default_enabled?: boolean;
 }
 
 export interface WebMessage {
