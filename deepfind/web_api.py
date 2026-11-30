@@ -181,7 +181,7 @@ def build_app(service: DeepFindWebService | None = None) -> FastAPI:
             chat = app.state.service.get_chat(chat_id)
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=f"chat not found: {chat_id}") from exc
-        return ChatDetailResponse(chat=chat)
+        return ChatDetailResponse(chat=chat, running=app.state.service.is_running(chat_id))
 
     @app.delete("/api/chats/{chat_id}", status_code=204)
     def delete_chat(chat_id: str, _auth: None = Depends(require_auth)) -> Response:
@@ -231,6 +231,9 @@ def build_app(service: DeepFindWebService | None = None) -> FastAPI:
             raise HTTPException(status_code=403, detail="path is outside the repository") from exc
         if not resolved.is_file():
             raise HTTPException(status_code=404, detail="file not found")
+        if resolved.suffix.lower() in {".html", ".htm"}:
+            # Generated HTML runs in an opaque origin so it cannot call the API as the user.
+            return FileResponse(resolved, headers={"Content-Security-Policy": "sandbox allow-scripts"})
         return FileResponse(resolved)
 
     @app.get("/api/rag/files")

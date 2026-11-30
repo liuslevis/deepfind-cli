@@ -5,7 +5,7 @@ import os
 import re
 from functools import lru_cache
 from pathlib import Path
-from threading import Thread
+from threading import Lock, Thread
 from urllib.parse import quote, unquote, urlsplit
 from uuid import uuid4
 
@@ -191,6 +191,14 @@ def _local_model_info(settings: Settings) -> LocalModelInfo:
     )
 
 
+_DEFAULT_DISABLED_TOOLS = frozenset({"gen_img", "gen_slides", "zhihu_search", "x_search"})
+_DEFAULT_DISABLED_TOOL_PREFIXES = ("xhs_", "boss_")
+
+
+def _tool_default_enabled(name: str) -> bool:
+    return name not in _DEFAULT_DISABLED_TOOLS and not name.startswith(_DEFAULT_DISABLED_TOOL_PREFIXES)
+
+
 @lru_cache(maxsize=2)
 def _tool_catalog() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     catalog: list[tuple[str, str, tuple[str, ...]]] = []
@@ -244,6 +252,8 @@ class DeepFindWebService:
         self.app_factory = app_factory
         self.max_iter_per_agent = max_iter_per_agent
         self._repo_root = repo_root()
+        self._running: dict[str, int] = {}
+        self._running_lock = Lock()
 
     def list_chats(self):
         return self.store.list_chats()
@@ -253,9 +263,30 @@ class DeepFindWebService:
 
     def tool_options(self) -> list[ToolOption]:
         return [
-            ToolOption(name=name, description=description, parameters=list(parameters))
+            ToolOption(
+                name=name,
+                description=description,
+                parameters=list(parameters),
+                default_enabled=_tool_default_enabled(name),
+            )
             for name, description, parameters in _tool_catalog()
         ]
+
+    def is_running(self, chat_id: str) -> bool:
+        with self._running_lock:
+            return self._running.get(chat_id, 0) > 0
+
+    def _mark_running(self, chat_id: str) -> None:
+        with self._running_lock:
+            self._running[chat_id] = self._running.get(chat_id, 0) + 1
+
+    def _mark_finished(self, chat_id: str) -> None:
+        with self._running_lock:
+            remaining = self._running.get(chat_id, 0) - 1
+            if remaining > 0:
+                self._running[chat_id] = remaining
+            else:
+                self._running.pop(chat_id, None)
 
     def create_chat(self, title: str | None = None) -> WebChatDetail:
         return self.store.create_chat(title=title)
@@ -389,9 +420,15 @@ class DeepFindWebService:
                 progress.emit_error(str(exc))
                 progress.emit_done({"chat_id": chat_id})
             finally:
+                self._mark_finished(chat_id)
                 progress.close()
 
-        Thread(target=run_turn, daemon=True).start()
+        self._mark_running(chat_id)
+        try:
+            Thread(target=run_turn, daemon=True).start()
+        except BaseException:
+            self._mark_finished(chat_id)
+            raise
         return progress.iter_events()
 
     def _build_slash_command_result(

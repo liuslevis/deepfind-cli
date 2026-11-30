@@ -23,6 +23,31 @@ class SlideGenerationError(RuntimeError):
     """Raised when slide generation fails."""
 
 
+# Slides run in an opaque-origin sandboxed iframe, so the parent page forwards
+# wheel navigation with postMessage instead of touching contentDocument.
+SLIDES_NAV_BRIDGE = """<script>
+(function () {
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var data = event.data;
+    if (!data || data.type !== "deepfind:slides-nav") return;
+    if (data.key !== "ArrowLeft" && data.key !== "ArrowRight") return;
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: data.key, bubbles: true, cancelable: true }));
+  });
+})();
+</script>
+"""
+
+
+def _inject_nav_bridge(html_text: str) -> str:
+    if "deepfind:slides-nav" in html_text:
+        return html_text
+    index = html_text.lower().rfind("</body>")
+    if index == -1:
+        return html_text + SLIDES_NAV_BRIDGE
+    return html_text[:index] + SLIDES_NAV_BRIDGE + html_text[index:]
+
+
 def resolve_slide_root(slide_dir: str | None) -> Path:
     raw = (slide_dir or DEFAULT_SLIDE_DIR).strip() or DEFAULT_SLIDE_DIR
     path = Path(raw).expanduser()
@@ -247,7 +272,7 @@ def generate_slides(
 
     prefix = _fix_slide_count_in_prefix(template["prefix"], actual_count)
     suffix = _fix_slide_count_in_suffix(template["suffix"], actual_count)
-    final_html = prefix + slides_html + suffix
+    final_html = _inject_nav_bridge(prefix + slides_html + suffix)
 
     if html_path:
         output_path = Path(html_path)

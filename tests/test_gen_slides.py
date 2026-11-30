@@ -119,6 +119,17 @@ class GenSlidesTests(unittest.TestCase):
             calls = fake_client.chat.completions.calls
             self.assertEqual(calls[0]["model"], DEFAULT_DEEPSEEK_MODEL)
 
+    def test_s13_generated_html_listens_for_parent_nav_messages(self) -> None:
+        fake_client = FakeClient(SAMPLE_SLIDES_HTML)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with patch("deepfind.gen_slides.OpenAI", return_value=fake_client):
+                result = generate_slides("Create slides about AI.", api_key="sk-test", slide_dir=tmpdir, slide_count=2)
+            html_text = Path(result["html_path"]).read_text(encoding="utf-8")
+        self.assertIn("deepfind:slides-nav", html_text)
+        self.assertIn("event.source !== window.parent", html_text)
+        self.assertEqual(html_text.count("deepfind:slides-nav"), 1)
+        self.assertLess(html_text.index("deepfind:slides-nav"), html_text.lower().rindex("</body>"))
+
     def test_generate_slides_with_custom_template(self) -> None:
         fake_client = FakeClient(SAMPLE_SLIDES_HTML)
         with tempfile.TemporaryDirectory() as tmpdir:

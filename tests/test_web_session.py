@@ -132,6 +132,48 @@ class WebSessionTests(unittest.TestCase):
             response = self.client.post("/api/session", headers=BEARER)
         self.assertNotIn("secure", response.headers["set-cookie"].lower())
 
+    def _serve_repo_files(self) -> Path:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "slide").mkdir()
+        (root / "slide" / "index.html").write_text("<html><body>hi</body></html>", encoding="utf-8")
+        (root / "slide" / "image.png").write_bytes(b"\x89PNG")
+        self.service._repo_root = root
+        repo_patch = patch("deepfind.web_api.repo_root", return_value=root)
+        repo_patch.start()
+        self.addCleanup(repo_patch.stop)
+        return root
+
+    def test_s11_html_files_are_sandboxed_by_csp(self) -> None:
+        self._serve_repo_files()
+        self.login()
+        response = self.client.get("/api/files", params={"path": "slide/index.html"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("content-security-policy"), "sandbox allow-scripts")
+
+    def test_s12_non_html_files_have_no_sandbox_csp(self) -> None:
+        self._serve_repo_files()
+        self.login()
+        response = self.client.get("/api/files", params={"path": "slide/image.png"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("content-security-policy", response.headers)
+
+    def test_s18_chat_detail_reports_running_without_persisting_it(self) -> None:
+        chat_id = self.client.post("/api/chats", json={}, headers=BEARER).json()["chat"]["id"]
+        self.assertFalse(self.client.get(f"/api/chats/{chat_id}", headers=BEARER).json()["running"])
+        with patch.object(self.service, "is_running", return_value=True):
+            response = self.client.get(f"/api/chats/{chat_id}", headers=BEARER)
+        self.assertTrue(response.json()["running"])
+        stored = next(self.service.store.root.rglob(f"{chat_id}*")).read_text(encoding="utf-8")
+        self.assertNotIn("running", stored)
+
+    def test_s20_chat_list_tools_include_default_enabled(self) -> None:
+        tools = self.client.get("/api/chats", headers=BEARER).json()["tools"]
+        self.assertTrue(tools)
+        for tool in tools:
+            self.assertIn("default_enabled", tool)
+
 
 if __name__ == "__main__":
     unittest.main()

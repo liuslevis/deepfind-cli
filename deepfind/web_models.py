@@ -63,6 +63,7 @@ class ToolOption(BaseModel):
     name: str
     description: str
     parameters: list[str] = Field(default_factory=list)
+    default_enabled: bool = True
 
 
 class WebMessage(BaseModel):
@@ -136,6 +137,7 @@ class ChatListResponse(BaseModel):
 
 class ChatDetailResponse(BaseModel):
     chat: WebChatDetail
+    running: bool = False
 
 
 class CreateChatRequest(BaseModel):

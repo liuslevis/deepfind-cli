@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from typing import Any
@@ -513,3 +514,98 @@ class WebServiceTests(unittest.TestCase):
         self.assertIn("- `gen_slides`:", answer)
         self.assertEqual(saved_chat.messages[0].content, "/list-tool")
         self.assertEqual(saved_chat.messages[1].content, answer)
+
+    def _blocking_service(self, temp_dir: str, gate, *, should_fail: bool = False) -> DeepFindWebService:
+        class BlockingApp(FakeApp):
+            def _run_turn_detailed(self, **kwargs):
+                gate.wait(5)
+                return super()._run_turn_detailed(**kwargs)
+
+        return DeepFindWebService(
+            store=ChatStore(Path(temp_dir)),
+            app_factory=lambda progress: BlockingApp(progress, should_fail=should_fail),
+        )
+
+    def test_s14_running_true_while_worker_active(self) -> None:
+        gate = threading.Event()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._blocking_service(temp_dir, gate)
+            chat_id = service.create_chat().id
+            self.assertFalse(service.is_running(chat_id))
+            events = service.stream_message(chat_id, "hello", "fast", selected_tools=["web_search"])
+            self.assertTrue(service.is_running(chat_id))
+            gate.set()
+            list(events)
+            self.assertFalse(service.is_running(chat_id))
+
+    def test_s15_running_cleared_when_worker_fails(self) -> None:
+        gate = threading.Event()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._blocking_service(temp_dir, gate, should_fail=True)
+            chat_id = service.create_chat().id
+            events = service.stream_message(chat_id, "hello", "fast", selected_tools=["web_search"])
+            self.assertTrue(service.is_running(chat_id))
+            gate.set()
+            self.assertIn("error", [event.type for event in events])
+            self.assertFalse(service.is_running(chat_id))
+
+    def test_s16_slash_command_never_marks_running(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = DeepFindWebService(store=ChatStore(Path(temp_dir)))
+            chat_id = service.create_chat().id
+            events = service.stream_message(chat_id, "/list-tool", "fast")
+            self.assertFalse(service.is_running(chat_id))
+            list(events)
+            self.assertFalse(service.is_running(chat_id))
+
+    def test_s17_concurrent_requests_keep_running_until_all_finish(self) -> None:
+        gates = {"one": threading.Event(), "two": threading.Event()}
+
+        class GatedApp(FakeApp):
+            def _run_turn_detailed(self, **kwargs):
+                gates[kwargs["query"]].wait(5)
+                return super()._run_turn_detailed(**kwargs)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = DeepFindWebService(store=ChatStore(Path(temp_dir)), app_factory=lambda progress: GatedApp(progress))
+            chat_id = service.create_chat().id
+            first = service.stream_message(chat_id, "one", "fast", selected_tools=["web_search"])
+            second = service.stream_message(chat_id, "two", "fast", selected_tools=["web_search"])
+            gates["one"].set()
+            list(first)
+            self.assertTrue(service.is_running(chat_id))
+            gates["two"].set()
+            list(second)
+            self.assertFalse(service.is_running(chat_id))
+
+    def test_s19_tool_options_expose_default_enabled(self) -> None:
+        catalog = [
+            (name, "desc", ())
+            for name in (
+                "web_search",
+                "rag_search",
+                "gen_img",
+                "gen_slides",
+                "zhihu_search",
+                "x_search",
+                "xhs_read",
+                "boss_search",
+            )
+        ]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = DeepFindWebService(store=ChatStore(Path(temp_dir)))
+            with patch("deepfind.web_service._tool_catalog", return_value=catalog):
+                options = {option.name: option.default_enabled for option in service.tool_options()}
+        self.assertEqual(
+            options,
+            {
+                "web_search": True,
+                "rag_search": True,
+                "gen_img": False,
+                "gen_slides": False,
+                "zhihu_search": False,
+                "x_search": False,
+                "xhs_read": False,
+                "boss_search": False,
+            },
+        )
