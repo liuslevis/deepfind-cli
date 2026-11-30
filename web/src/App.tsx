@@ -1569,6 +1569,7 @@ export default function App() {
   const transcriptRef = useRef<HTMLElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLInputElement | null>(null);
+  const composingRef = useRef(false);
   const toolSelectRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollTargetRef = useRef<TranscriptScrollTarget | null>(null);
   const selectedChatIdRef = useRef<string | null>(selectedChatId);
@@ -2078,6 +2079,10 @@ export default function App() {
     }
 
     if (keyEvent.key === "Enter" && !keyEvent.shiftKey) {
+      // IME confirm Enter must not submit; Safari fires it right after compositionend with isComposing=false.
+      if (keyEvent.nativeEvent.isComposing || keyEvent.keyCode === 229 || composingRef.current) {
+        return;
+      }
       keyEvent.preventDefault();
       keyEvent.currentTarget.form?.requestSubmit();
     }
@@ -2445,6 +2450,14 @@ export default function App() {
               value={composerValue}
               onChange={(changeEvent) => setComposerValue(changeEvent.target.value)}
               onKeyDown={handleComposerKeyDown}
+              onCompositionStart={() => {
+                composingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                window.setTimeout(() => {
+                  composingRef.current = false;
+                }, 0);
+              }}
             />
             <button
               type="button"

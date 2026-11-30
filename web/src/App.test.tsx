@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -228,6 +228,54 @@ describe("App", () => {
 
     await screen.findByText("Available tools:");
     expect(JSON.parse(capturedBody)).toMatchObject({ content: "/list-tool", mode: "fast" });
+  });
+
+  it("does not submit when Enter confirms an IME composition", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "/api/chats" && method === "GET") {
+        return jsonResponse({ chats: [] });
+      }
+      if (url === "/api/health" && method === "GET") {
+        return jsonResponse({ status: "ok", requires_token: false });
+      }
+      if (url === "/api/chats" && method === "POST") {
+        return jsonResponse({
+          chat: {
+            id: "chat_ime",
+            title: "New chat",
+            created_at: "2026-03-22T00:00:00Z",
+            updated_at: "2026-03-22T00:00:00Z",
+            messages: [],
+          },
+        });
+      }
+      if (url === "/api/chats/chat_ime/messages/stream") {
+        return streamResponse([{ type: "done", data: { chat_id: "chat_ime" } }]);
+      }
+      throw new Error(`Unhandled request: ${method} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const postCount = () =>
+      fetchMock.mock.calls.filter(([, init]) => (init?.method ?? "GET").toUpperCase() === "POST").length;
+
+    render(<App />);
+    const input = screen.getByLabelText("Ask DeepFind");
+    await userEvent.type(input, "ni hao");
+
+    fireEvent.compositionStart(input);
+    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(input, { key: "Process", keyCode: 229 });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    // Safari: Enter keydown arrives right after compositionend with isComposing=false.
+    fireEvent.compositionEnd(input);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(postCount()).toBe(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(postCount()).toBeGreaterThan(0));
   });
 
   it("sends the selected mode in the stream request", async () => {
