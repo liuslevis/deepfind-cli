@@ -79,6 +79,33 @@ public struct DeepFindAPI: Sendable {
         self.transport = transport
     }
 
+    /// `GET /api/health` → `requires_token`.
+    public func requiresToken() async throws -> Bool {
+        let object = try await sendJSON(method: "GET", path: "api/health")
+        guard let requiresToken = object["requires_token"] as? Bool else {
+            throw APIError.decoding
+        }
+        return requiresToken
+    }
+
+    /// `GET /api/chats` with the Bearer token; throws `.unauthorized` on 401.
+    public func verifyToken() async throws {
+        _ = try await sendJSON(method: "GET", path: "api/chats")
+    }
+
+    /// `POST /api/session`; returns the raw `Set-Cookie` header (nil when the server
+    /// has no token configured and therefore issues no cookie).
+    public func createSession() async throws -> String? {
+        let (head, data) = try await transport.send(makeRequest(method: "POST", path: "api/session"))
+        try Self.check(head, data)
+        return head.headers["set-cookie"]
+    }
+
+    public func deleteSession() async throws {
+        let (head, data) = try await transport.send(makeRequest(method: "DELETE", path: "api/session"))
+        try Self.check(head, data)
+    }
+
     /// Names of tools the server enables by default (`ToolOption.default_enabled`).
     public func defaultEnabledTools() async throws -> [String] {
         let object = try await sendJSON(method: "GET", path: "api/chats")
