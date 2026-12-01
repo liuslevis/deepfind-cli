@@ -24,13 +24,13 @@ final class WebViewStore: NSObject, ObservableObject {
     @Published var downloadError: String?
 
     init(baseURL: URL, token: String?,
-         dataStore: WKWebsiteDataStore = .default(),
-         openExternal: @escaping (URL) -> Void = { UIApplication.shared.open($0) }) {
+         dataStore: WKWebsiteDataStore? = nil,
+         openExternal: ((URL) -> Void)? = nil) {
         self.baseURL = baseURL
         self.policy = NavigationPolicy(origin: baseURL, token: token)
-        self.openExternal = openExternal
+        self.openExternal = openExternal ?? { UIApplication.shared.open($0) }
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = dataStore
+        configuration.websiteDataStore = dataStore ?? .default()
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self

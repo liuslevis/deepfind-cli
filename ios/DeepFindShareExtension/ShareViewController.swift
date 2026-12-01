@@ -7,8 +7,9 @@ final class ShareViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         let items = extensionContext?.inputItems.compactMap { $0 as? NSExtensionItem } ?? []
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             let inputs = await ItemProviderLoader.load(items)
+            guard let self else { return }
             let model = ShareViewModel(
                 inputs: inputs,
                 environment: .current(),
@@ -16,7 +17,7 @@ final class ShareViewController: UIViewController {
                     self?.extensionContext?.completeRequest(returningItems: nil)
                 }
             )
-            embed(ShareView(model: model))
+            self.embed(ShareView(model: model))
         }
     }
 

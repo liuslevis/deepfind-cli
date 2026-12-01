@@ -47,7 +47,8 @@ final class SessionCookieInstallerTests: XCTestCase {
 
         try await installer.install(setCookieHeader: testSetCookie)
 
-        let cookie = try XCTUnwrap(await cookieStore.allCookies().first { $0.name == "deepfind_session" })
+        let cookies = await cookieStore.allCookies()
+        let cookie = try XCTUnwrap(cookies.first { $0.name == "deepfind_session" })
         XCTAssertTrue(cookie.isHTTPOnly)
         XCTAssertTrue(cookie.isSecure)
         XCTAssertEqual(cookie.domain, "mac.tail1234.ts.net")

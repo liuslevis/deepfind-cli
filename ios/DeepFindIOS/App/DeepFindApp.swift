@@ -183,21 +183,6 @@ private struct WebScreen: View {
     }
 }
 
-/// Keeps one SetupModel alive for the lifetime of the screen.
-private struct SetupScreen: View {
-    @StateObject private var setup: SetupModel
-    private let onClearConfiguration: (() -> Void)?
-
-    init(make: @escaping () -> SetupModel, onClearConfiguration: (() -> Void)? = nil) {
-        _setup = StateObject(wrappedValue: make())
-        self.onClearConfiguration = onClearConfiguration
-    }
-
-    var body: some View {
-        SetupView(model: setup, onClearConfiguration: onClearConfiguration)
-    }
-}
-
 /// Keeps one `SetupModel` alive for the lifetime of the screen.
 private struct SetupScreen: View {
     @StateObject private var setup: SetupModel

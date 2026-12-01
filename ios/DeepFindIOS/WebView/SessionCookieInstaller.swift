@@ -14,8 +14,8 @@ protocol SessionCookieStore: AnyObject {
 final class WebKitSessionCookieStore: SessionCookieStore {
     let dataStore: WKWebsiteDataStore
 
-    init(dataStore: WKWebsiteDataStore = .default()) {
-        self.dataStore = dataStore
+    init(dataStore: WKWebsiteDataStore? = nil) {
+        self.dataStore = dataStore ?? .default()
     }
 
     func allCookies() async -> [HTTPCookie] {
