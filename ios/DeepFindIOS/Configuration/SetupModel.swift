@@ -67,6 +67,12 @@ final class SetupModel: ObservableObject {
         pendingURL = nil
     }
 
+    /// The alert binding is reset before the confirm button's `Task` runs, so only hide the
+    /// alert here; clearing `pendingURL` would make `confirmHost()` a no-op.
+    func hostConfirmationDismissed() {
+        hostToConfirm = nil
+    }
+
     /// Steps 2–7. Leaving the token field empty keeps the stored token.
     func connect(_ url: URL) async {
         isWorking = true

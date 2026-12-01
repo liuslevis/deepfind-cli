@@ -171,6 +171,19 @@ final class SetupModelTests: XCTestCase {
         XCTAssertEqual(completed, [expected])
     }
 
+    func testAlertDismissalBeforeConfirmStillConnects() async {
+        await transport.on("GET", "/api/health", .json(["requires_token": false]))
+        let model = makeModel()
+
+        await model.submit()
+        // SwiftUI resets the alert binding before the confirm button's Task runs.
+        model.hostConfirmationDismissed()
+        await model.confirmHost()
+
+        XCTAssertNil(model.errorMessage)
+        XCTAssertEqual(completed.count, 1)
+    }
+
     // A-04
     func testNoTokenRequiredSkipsTokenVerification() async {
         await transport.on("GET", "/api/health", .json(["requires_token": false]))

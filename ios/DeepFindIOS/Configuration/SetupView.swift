@@ -51,7 +51,7 @@ struct SetupView: View {
             "确认服务器",
             isPresented: Binding(
                 get: { model.hostToConfirm != nil },
-                set: { if !$0 { model.cancelHostConfirmation() } }
+                set: { if !$0 { model.hostConfirmationDismissed() } }
             )
         ) {
             Button("取消", role: .cancel) { model.cancelHostConfirmation() }
