@@ -10,6 +10,8 @@ ABC、CNN、NBC、CBS、CNBC、BBC、MSNBC、FOX 及其他频道一律跳过（�
 
 定时：Windows 计划任务 `DeepFind Daily BB News`，每天 07:00（Asia/Shanghai），
 入口 `scheduled-tasks/daily-bb-news/run.ps1`（按「抓取 → 检测 → agent 复核 → 幂等发送 → 核对 → 重试」跑）。
+agent 默认由 Copilot CLI 驱动（`copilot -p --model gemini-4-carbon --allow-all`），换模型用 `run.ps1 -Model <id>`；
+切回 DeepSeek 用 `run.ps1 -Agent dsh`（长期切回就把 `run.ps1` 里 `$Agent` 默认值改成 `'dsh'`）。
 
 手动等价（仓库根目录，三步）：
 
@@ -27,7 +29,7 @@ ABC、CNN、NBC、CBS、CNBC、BBC、MSNBC、FOX 及其他频道一律跳过（�
 一条都没抓到就报「昨天没有 Bloomberg/BB 上传」并结束，不碰其他日期或频道。
 
 前提：Chrome 开着且 `opencli doctor` 显示 connected、`http://127.0.0.1:62000/api/health` 正常、
-`.env` 里的 SMTP/Kindle 配置有效、`dsh` 在 PATH 上。
+`.env` 里的 SMTP/Kindle 配置有效、`copilot` 在 PATH 上且已登录（`-Agent dsh` 时改为 `dsh` 可用且 `.env` 有 `DEEPSEEK_API_KEY`）。
 
 退出码：`run_batch.py` 0 全完成 / 2 摘要没过质检 / 3 SMTP 失败 / 1 异常；
 `run.ps1` 0 完成 / 1 预检或抓取失败 / 4 重试后仍有待办。
@@ -95,17 +97,20 @@ ABC、CNN、NBC、CBS、CNBC、BBC、MSNBC、FOX 及其他频道一律跳过（�
 
 ## 转译记录
 
-<!-- 2026-11-30 运行记录：D-1=2026-11-29。页面共 40 条，抓取筛出 2 条 Bloomberg/BB（D-1 2 条）；新转译 2 条、发送 2 封；其余 38 条其他频道/非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：2 次 235（smtp.qq.com），证据见 tmp/daily-bb-logs/run_batch_1130.log 与 2026-11-30_07-00-02.agent-1.log。date_conflicts：BV19u1Gz9Er2（正文 11/28，标题 11/29；为周末节目录制日期，不阻塞）。 -->
+<!-- 2026-12-01 运行记录：D-1=2026-11-30。页面共 40 条，抓取筛出 3 条 Bloomberg/BB（D-1 3 条）；新转译 3 条、发送 3 封；其余 37 条其他频道/非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：3 次 235（smtp.qq.com），证据见 tmp/daily-bb-logs/run_batch_1201.log 与 2026-12-01_07-00-02.agent-1.log。date_conflicts：BV1gT1QzbEXM（正文提及日程 12/2，标题 11/30，实为周一开盘节目，不阻塞）、BV1Ku1mzrEL1（正文提及商品日期 11/1 且为美东 11/29 周日节目，标题 11/30，不阻塞）。 -->
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
-| 11/29 BB - Next Africa | 261129 Bloomberg - Next Africa | https://www.bilibili.com/video/BV12m1Vz2EU9 | 是 | 是 2026-11-30 07:04 |
-| 11/29 BB This Weekend P1 | 261129 Bloomberg This Weekend p1 | https://www.bilibili.com/video/BV19u1Gz9Er2 | 是 | 是 2026-11-30 07:08 |
+| 11/30 BB Asia Trade | 261130 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV1gT1QzbEBz | 是 | 是 2026-12-01 07:07 |
+| 11/30 BB China Show | 261130 Bloomberg｜The China Show | https://www.bilibili.com/video/BV1gT1QzbEXM | 是 | 是 2026-12-01 07:15 |
+| 11/30 BB This Weekend P2 | 261130 Bloomberg This Weekend p2 | https://www.bilibili.com/video/BV1Ku1mzrEL1 | 是 | 是 2026-12-01 07:24 |
 
 ### 历史记录（不属于当前 D-1）
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
+| 11/29 BB - Next Africa | 261129 Bloomberg - Next Africa | https://www.bilibili.com/video/BV12m1Vz2EU9 | 是 | 是 2026-11-30 07:04 |
+| 11/29 BB This Weekend P1 | 261129 Bloomberg This Weekend p1 | https://www.bilibili.com/video/BV19u1Gz9Er2 | 是 | 是 2026-11-30 07:08 |
 | 11/27 BB Daybreak Eruop | 261127 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV1kH1KzHE6Y | 是 | 是 2026-11-29 07:36 |
 | 11/27 BB Breif | 261127 Bloomberg Breif | https://www.bilibili.com/video/BV1Es1PzrERg | 是 | 是 2026-11-29 07:41 |
 | 11/28 Yahoo Finance ：Market Hang 人工智能贸易是否已改变？ | 261128 Yahoo Fiance ：Market Hang 人工智能贸易是否已改变？ | https://www.bilibili.com/video/BV1Js1PzrEyZ | 是 | 是 2026-11-29 08:08 |

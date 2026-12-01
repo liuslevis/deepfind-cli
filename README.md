@@ -346,6 +346,11 @@ On Windows, open PowerShell in the repository root:
 .\script\start-deepfind-cli.ps1 -InstallStartup
 ```
 
+The Windows sign-in task also configures Tailscale Serve for the backend. Open
+the HTTPS URL shown by `tailscale serve status` from another device in your
+tailnet. Manual script launches remain local-only unless you pass
+`-EnableTailscaleServe`.
+
 Check or remove the Windows task:
 
 ```powershell

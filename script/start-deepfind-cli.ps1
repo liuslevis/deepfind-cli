@@ -1,5 +1,6 @@
 param(
     [switch]$Restart,
+    [switch]$EnableTailscaleServe,
     [switch]$InstallStartup,
     [switch]$RemoveStartup
 )
@@ -12,6 +13,7 @@ $hostAddress = if ($env:DEEPFIND_HOST) { $env:DEEPFIND_HOST } else { "127.0.0.1"
 $port = if ($env:DEEPFIND_PORT) { $env:DEEPFIND_PORT } else { "62000" }
 $healthTimeoutSec = if ($env:DEEPFIND_HEALTH_TIMEOUT_SEC) { [int]$env:DEEPFIND_HEALTH_TIMEOUT_SEC } else { 10 }
 $startupTimeoutSec = if ($env:DEEPFIND_STARTUP_TIMEOUT_SEC) { [int]$env:DEEPFIND_STARTUP_TIMEOUT_SEC } else { 120 }
+$tailscaleTimeoutSec = if ($env:DEEPFIND_TAILSCALE_TIMEOUT_SEC) { [int]$env:DEEPFIND_TAILSCALE_TIMEOUT_SEC } else { 60 }
 $stateDir = Join-Path $env:LOCALAPPDATA "DeepFind"
 $logDir = Join-Path $stateDir "logs"
 $pidFile = Join-Path $stateDir "deepfind-web.pid"
@@ -19,6 +21,36 @@ $stdoutLog = Join-Path $logDir "backend.log"
 $stderrLog = Join-Path $logDir "backend-error.log"
 $taskName = "DeepFind Web"
 $powershell = (Get-Command powershell.exe).Source
+
+function Enable-DeepFindTailscaleServe {
+    if (-not $EnableTailscaleServe) {
+        return
+    }
+
+    $tailscaleCommand = Get-Command tailscale.exe -ErrorAction SilentlyContinue
+    $tailscale = if ($tailscaleCommand) {
+        $tailscaleCommand.Source
+    }
+    else {
+        Join-Path $env:ProgramFiles "Tailscale\tailscale.exe"
+    }
+    if (-not (Test-Path $tailscale -PathType Leaf)) {
+        throw "Tailscale CLI not found. Install Tailscale or start without -EnableTailscaleServe."
+    }
+
+    $deadline = [DateTime]::UtcNow.AddSeconds($tailscaleTimeoutSec)
+    $lastOutput = $null
+    do {
+        $lastOutput = & $tailscale serve --bg "--https=$port" $port 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "Tailscale Serve forwards https://<machine>.<tailnet>.ts.net:$port to http://127.0.0.1:$port."
+            return
+        }
+        Start-Sleep -Seconds 2
+    } while ([DateTime]::UtcNow -lt $deadline)
+
+    throw "Failed to configure Tailscale Serve: $($lastOutput -join [Environment]::NewLine)"
+}
 
 if ($InstallStartup -and $RemoveStartup) {
     throw "Use either -InstallStartup or -RemoveStartup, not both."
@@ -33,7 +65,7 @@ if ($RemoveStartup) {
 if ($InstallStartup) {
     $action = New-ScheduledTaskAction `
         -Execute $powershell `
-        -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`"" `
+        -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -EnableTailscaleServe" `
         -WorkingDirectory $repoRoot
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $settings = New-ScheduledTaskSettingsSet `
@@ -71,6 +103,7 @@ if (Test-Path $pidFile -PathType Leaf) {
     if ($existingProcess) {
         if (-not $Restart) {
             Write-Host "DeepFind backend is already running with PID $existingPid."
+            Enable-DeepFindTailscaleServe
             exit 0
         }
         Stop-Process -InputObject $existingProcess
@@ -96,6 +129,7 @@ try {
             throw "DeepFind is responding on port $port, but its PID is not tracked in $pidFile. Stop that process explicitly before restarting."
         }
         Write-Host "DeepFind backend is already responding at http://127.0.0.1:$port."
+        Enable-DeepFindTailscaleServe
         exit 0
     }
 }
@@ -121,6 +155,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
         if ($health.ok -eq $true -and $health.service -eq "deepfind-web") {
             Write-Host "DeepFind backend started with PID $($backend.Id) at http://${hostAddress}:$port."
             Write-Host "Logs: $stdoutLog and $stderrLog"
+            Enable-DeepFindTailscaleServe
             exit 0
         }
     }
