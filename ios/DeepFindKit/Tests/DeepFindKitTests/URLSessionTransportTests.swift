@@ -20,7 +20,7 @@ final class URLSessionTransportTests: XCTestCase {
         XCTAssertFalse(configuration.httpShouldSetCookies)
         XCTAssertEqual(configuration.httpCookieAcceptPolicy, .never)
         XCTAssertNil(configuration.urlCache)
-        XCTAssertNil(configuration.urlCredentialStorage, "ephemeral configurations have no persistent credential storage")
+        XCTAssertNil(configuration.urlCredentialStorage)
     }
 
     func testHeadersAreCaseInsensitiveAndRequestHeadersAreSent() async throws {
