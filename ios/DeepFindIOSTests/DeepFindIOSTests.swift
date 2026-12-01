@@ -143,6 +143,17 @@ final class SetupModelTests: XCTestCase {
         return model
     }
 
+    func testPrefillsDefaultHostOnlyWithoutSavedConfiguration() {
+        let prefilled = SetupModel(transport: transport, tokenStore: tokens, configurationStore: configurations,
+                                   defaultHost: "mmbp.tail1234.ts.net", installCookie: { _, _ in }, onComplete: { _ in })
+        XCTAssertEqual(prefilled.urlText, "https://mmbp.tail1234.ts.net")
+
+        configurations.configuration = DeepFindConfiguration(baseURL: testBaseURL, confirmedHost: "mac.tail1234.ts.net", requiresToken: false)
+        let saved = SetupModel(transport: transport, tokenStore: tokens, configurationStore: configurations,
+                               defaultHost: "mmbp.tail1234.ts.net", installCookie: { _, _ in }, onComplete: { _ in })
+        XCTAssertEqual(saved.urlText, testBaseURL.absoluteString)
+    }
+
     func testNewHostRequiresConfirmationBeforeAnyRequest() async {
         let model = makeModel()
 

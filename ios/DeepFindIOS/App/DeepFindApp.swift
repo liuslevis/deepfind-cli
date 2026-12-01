@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
             transport: transport,
             tokenStore: tokenStore,
             configurationStore: configurationStore,
+            defaultHost: environment.defaultHost,
             installCookie: { [weak self] header, url in
                 guard let self else { return }
                 try await self.makeCookieInstaller(baseURL: url).install(setCookieHeader: header)

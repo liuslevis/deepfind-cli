@@ -27,6 +27,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         DFAppGroup: $(DF_APP_GROUP)
         DFKeychainAccessGroup: $(AppIdentifierPrefix)$(DF_KEYCHAIN_GROUP)
+        DFDefaultHost: $(DF_DEFAULT_HOST)
     entitlements:
       path: DeepFindIOS/DeepFindIOS.entitlements
       properties:

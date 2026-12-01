@@ -6,3 +6,5 @@ CODE_SIGN_STYLE = Automatic
 DF_BUNDLE_ID = com.example.deepfind
 DF_APP_GROUP = group.com.example.deepfind
 DF_KEYCHAIN_GROUP = com.example.deepfind.shared
+// Optional: host prefilled in the setup screen (host only; xcconfig treats // as a comment).
+DF_DEFAULT_HOST =

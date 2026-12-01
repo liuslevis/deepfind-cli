@@ -473,7 +473,7 @@ Building the app requires a Mac with Xcode and [XcodeGen](https://github.com/yon
 ```bash
 brew install xcodegen
 cd ios
-cp Config/Local.example.xcconfig Config/Local.xcconfig   # fill in team, bundle ID, App Group, keychain group
+cp Config/Local.example.xcconfig Config/Local.xcconfig   # fill in team, bundle ID, App Group, keychain group, optional DF_DEFAULT_HOST
 (cd DeepFindKit && swift test)
 xcodegen generate
 xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS \

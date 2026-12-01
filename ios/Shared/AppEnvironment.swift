@@ -1,15 +1,18 @@
 import DeepFindKit
 import Foundation
 
-/// Values injected through Info.plist (`DFAppGroup`, `DFKeychainAccessGroup`), see DESIGN_IOS B.4/B.6.
+/// Values injected through Info.plist (`DFAppGroup`, `DFKeychainAccessGroup`, `DFDefaultHost`), see DESIGN_IOS B.4/B.6.
 struct AppEnvironment {
     let appGroup: String?
     let keychainAccessGroup: String?
+    /// Optional host prefilled in setup, from `DF_DEFAULT_HOST` in Local.xcconfig.
+    var defaultHost: String? = nil
 
     static func current(bundle: Bundle = .main) -> AppEnvironment {
         AppEnvironment(
             appGroup: infoValue("DFAppGroup", bundle),
-            keychainAccessGroup: infoValue("DFKeychainAccessGroup", bundle)
+            keychainAccessGroup: infoValue("DFKeychainAccessGroup", bundle),
+            defaultHost: infoValue("DFDefaultHost", bundle)
         )
     }
 

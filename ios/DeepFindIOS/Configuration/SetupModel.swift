@@ -22,6 +22,7 @@ final class SetupModel: ObservableObject {
     init(transport: HTTPTransport,
          tokenStore: TokenStoring,
          configurationStore: ConfigurationStoring,
+         defaultHost: String? = nil,
          installCookie: @escaping (String, URL) async throws -> Void,
          onComplete: @escaping (DeepFindConfiguration) -> Void) {
         self.transport = transport
@@ -29,7 +30,7 @@ final class SetupModel: ObservableObject {
         self.configurationStore = configurationStore
         self.installCookie = installCookie
         self.onComplete = onComplete
-        urlText = configurationStore.load()?.baseURL.absoluteString ?? "https://"
+        urlText = configurationStore.load()?.baseURL.absoluteString ?? "https://\(defaultHost ?? "")"
         hasStoredToken = !(tokenStore.load() ?? "").isEmpty
     }
 
