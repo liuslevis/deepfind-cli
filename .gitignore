@@ -26,3 +26,11 @@ web/release/
 # Third-party template library, cloned separately:
 # git clone https://github.com/zarazhangrui/beautiful-html-templates
 beautiful-html-templates/
+
+# ios project
+ios/*.xcodeproj/
+ios/Config/Local.xcconfig
+ios/DeepFindKit/.build/
+ios/DeepFindKit/.swiftpm/
+ios/DeepFind*/Info.plist
+ios/DeepFind*/*.entitlements
