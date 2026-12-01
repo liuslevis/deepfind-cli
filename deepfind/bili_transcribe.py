@@ -6,6 +6,9 @@ import shutil
 import subprocess
 from pathlib import Path
 from threading import Lock
+from urllib.parse import urljoin, urlparse
+
+import httpx
 
 from .asr import (
     AUDIO_SUFFIXES,
@@ -25,6 +28,7 @@ from .youtube_audio_transcribe import resolve_ffmpeg_bin
 from .video_resources import video_resource_paths
 
 BVID_PATTERN = re.compile(r"(BV[0-9A-Za-z]{10})")
+BILI_SHORT_HOST = "b23.tv"
 _TRANSCRIPTION_LOCKS: dict[str, Lock] = {}
 _TRANSCRIPTION_LOCKS_GUARD = Lock()
 
@@ -47,11 +51,26 @@ def parse_bili_id(value: str) -> str:
         raise InvalidBiliIdError("bili_id cannot be empty.")
 
     match = BVID_PATTERN.search(raw)
-    if not match:
-        raise InvalidBiliIdError(
-            "Invalid bili_id. Provide a Bilibili URL or BVID like BV1cgPSzeEj5."
-        )
-    return match.group(1)
+    if match:
+        return match.group(1)
+
+    parsed = urlparse(raw)
+    if parsed.scheme in {"http", "https"} and parsed.hostname == BILI_SHORT_HOST:
+        try:
+            with httpx.Client(follow_redirects=False, timeout=10.0) as client:
+                response = client.get(raw)
+        except httpx.HTTPError as exc:
+            raise InvalidBiliIdError(f"Failed to resolve Bilibili short URL: {exc}") from exc
+
+        redirect_url = urljoin(raw, response.headers.get("location", ""))
+        match = BVID_PATTERN.search(redirect_url)
+        if match:
+            return match.group(1)
+
+    raise InvalidBiliIdError(
+        "Invalid bili_id. Provide a Bilibili URL, b23.tv short URL, "
+        "or BVID like BV1cgPSzeEj5."
+    )
 
 
 def resolve_bili_bin(configured_bin: str | None) -> str:

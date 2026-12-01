@@ -70,6 +70,33 @@ class BiliTranscribeTests(unittest.TestCase):
         url = "https://www.bilibili.com/video/BV1cgPSzeEj5?spm_id_from=333.1007.tianma.1-1-1.click"
         self.assertEqual(parse_bili_id(url), "BV1cgPSzeEj5")
 
+    def test_parse_bili_id_resolves_b23_short_url(self) -> None:
+        response = MagicMock()
+        response.headers = {
+            "location": "https://www.bilibili.com/video/BV1Mpxu6zEzF",
+        }
+        client = MagicMock()
+        client.get.return_value = response
+        client.__enter__.return_value = client
+
+        with patch("deepfind.bili_transcribe.httpx.Client", return_value=client) as client_class:
+            result = parse_bili_id("https://b23.tv/6A4Atd9")
+
+        self.assertEqual(result, "BV1Mpxu6zEzF")
+        client_class.assert_called_once_with(follow_redirects=False, timeout=10.0)
+        client.get.assert_called_once_with("https://b23.tv/6A4Atd9")
+
+    def test_parse_bili_id_rejects_b23_redirect_without_bvid(self) -> None:
+        response = MagicMock()
+        response.headers = {"location": "https://www.bilibili.com/"}
+        client = MagicMock()
+        client.get.return_value = response
+        client.__enter__.return_value = client
+
+        with patch("deepfind.bili_transcribe.httpx.Client", return_value=client):
+            with self.assertRaises(InvalidBiliIdError):
+                parse_bili_id("https://b23.tv/invalid")
+
     def test_parse_bili_id_rejects_invalid_value(self) -> None:
         with self.assertRaises(InvalidBiliIdError):
             parse_bili_id("https://example.com/not-bilibili")
