@@ -1489,33 +1489,31 @@ M-11～M-14 采集的原始样本按 B.0 加入 Fixtures，并先写成失败的
 | --- | --- |
 | Windows 上的 Swift 工具链能运行 `swift test`（目前只在 Linux 镜像中验证） | P3 开始时 |
 | Tailscale Serve 转发给后端的 `Host`/`X-Forwarded-Host`，以及 Safari/WKWebView 发送的 `Sec-Fetch-Site` | M-03 |
-| iOS 上 `HTTPCookie.cookies(withResponseHeaderFields:for:)` 保留 `HttpOnly`，以及 `setCookie` 后 WKWebView 的请求会携带该 Cookie | A-02、M-06 |
+| `setCookie` 后 WKWebView 的请求会携带该 Cookie（`HttpOnly`、`Secure`、`Max-Age` 的解析已由 A-02 在 iOS 模拟器中确认） | M-06 |
 | 沙箱 iframe（没有 `allow-same-origin`）加载 `/api/files` 时，iframe 自身的导航请求携带 `SameSite=Strict` Cookie | M-08 |
-| XcodeGen `project.yml` 能生成可构建的工程（Windows 上无法验证） | P4 |
-| 所用 Apple 开发者账号类型是否支持 App Group 与共享 Keychain 的签名 | P4 之前 |
 
 ## 附录 C：Mac 待办（TODO）
 
-PC 上已完成并提交：P0～P3，`DeepFindKit` 在 Docker `swift:6.0` 中 62 个测试全绿；P4 的工程与源码已写好，但只做过 `swiftc -parse` 语法检查，未编译。以下事项在 Mac 上完成。
+PC 上已完成并提交：P0～P3。Mac（Xcode 27.2）上已完成 P4：`DeepFindKit` 69 个测试全绿（含 K-32、K-33）；XcodeGen 工程可生成，模拟器上 `DeepFindIOSTests` 14 个测试全绿，构建无警告；免费 Personal Team 可以为 App Group 与共享 Keychain 签名并安装到真机（描述文件 7 天过期，需要重新构建安装）。
 
 ### C.1 仓库设置
 
-- [ ] `.gitignore` 增加 `ios/*.xcodeproj/`、`ios/Config/Local.xcconfig`、`ios/DeepFindKit/.build/`、`ios/DeepFindKit/.swiftpm/`（PC 上受内容策略限制无法修改）。
-- [ ] 确认 Apple 开发者账号支持 App Group 与共享 Keychain，并在开发者后台注册 App Group。
-- [ ] `cp ios/Config/Local.example.xcconfig ios/Config/Local.xcconfig`，填写 `DEVELOPMENT_TEAM`、`DF_BUNDLE_ID`、`DF_APP_GROUP`、`DF_KEYCHAIN_GROUP`。
+- [ ] `.gitignore` 增加 `ios/*.xcodeproj/`、`ios/Config/Local.xcconfig`、`ios/DeepFindKit/.build/`、`ios/DeepFindKit/.swiftpm/`（PC 和 Mac 上的 Copilot 均受内容策略限制无法修改，需要手动添加；XcodeGen 生成的 `Info.plist` 与 `.entitlements` 也不提交）。
+- [x] 确认 Apple 开发者账号支持 App Group 与共享 Keychain：免费 Personal Team 可以；`-allowProvisioningUpdates` 会自动注册 App ID 与 App Group。
+- [x] `cp ios/Config/Local.example.xcconfig ios/Config/Local.xcconfig`，填写 `DEVELOPMENT_TEAM`、`DF_BUNDLE_ID`、`DF_APP_GROUP`、`DF_KEYCHAIN_GROUP`。
 
 ### C.2 构建与测试（P4）
 
-- [ ] `brew install xcodegen`
-- [ ] `cd ios/DeepFindKit && swift test`：在 macOS 上首次运行 K-32（`URLSessionTransportTests`）和 K-33（`ItemProviderLoaderTests`）。
-- [ ] `cd ios && xcodegen generate`，修复 `project.yml` 的问题（Info.plist、entitlements、scheme、测试 target 的 `TEST_HOST`）。
-- [ ] 修复编译错误，重点检查：
+- [x] `brew install xcodegen`
+- [x] `cd ios/DeepFindKit && swift test`：在 macOS 上首次运行 K-32（`URLSessionTransportTests`）和 K-33（`ItemProviderLoaderTests`）。Darwin 的 ephemeral 配置自带内存凭证存储，已显式设为 `nil`。
+- [x] `cd ios && xcodegen generate`，修复 `project.yml` 的问题（Info.plist、entitlements、scheme、测试 target 的 `TEST_HOST`）。只需补充 `UIInterfaceOrientationPortraitUpsideDown` 消除方向警告。
+- [x] 修复编译错误（重复的 `SetupScreen`；`@MainActor` 初始化方法的默认参数改为在方法体内取 `.default()`/`UIApplication.shared`），重点检查过：
   - `WebContainer.swift` 中 `WKNavigationDelegate`、`WKDownloadDelegate` 的 async 方法签名，以及 `@MainActor` 隔离的警告；
   - `SessionCookieInstaller.swift` 中 `WKHTTPCookieStore` 和 `WKWebsiteDataStore` 的 async API；
   - `DeepFindApp.swift` 中 `onChange(of:)` 的用法（iOS 16 部署目标）。
-- [ ] `xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS -destination 'platform=iOS Simulator,name=iPhone 16'`，确认 A-01～A-09 全绿。
-  - A-01 在模拟器中可能因签名缺少 access group 返回 `-34018`，需要时改为无 access group 运行。
-  - A-02 验证 `HTTPCookie.cookies(withResponseHeaderFields:for:)` 是否保留 `HttpOnly`，以及能否解析 `Max-Age`（失败时 `expiresDate` 为 nil，每次回到前台都会重新换取 Cookie）。
+- [x] `xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS -destination 'platform=iOS Simulator,name=iPhone 16'`，确认 A-01～A-09 全绿。
+  - A-01 在模拟器中带 access group 运行通过，没有出现 `-34018`。
+  - A-02 确认 `HTTPCookie.cookies(withResponseHeaderFields:for:)` 保留 `HttpOnly`、`Secure`，并把 `Max-Age` 解析为 `expiresDate`。
 - [ ] E-01～E-04 已在 `DeepFindKit` 的 `ShareComposerTests` 中覆盖；如需要，再为 `ShareViewModel` 补充 target 测试。
 
 ### C.3 真机（P5）

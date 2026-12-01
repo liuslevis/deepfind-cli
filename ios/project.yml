@@ -24,7 +24,7 @@ targets:
       properties:
         CFBundleDisplayName: DeepFind
         UILaunchScreen: {}
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         DFAppGroup: $(DF_APP_GROUP)
         DFKeychainAccessGroup: $(AppIdentifierPrefix)$(DF_KEYCHAIN_GROUP)
     entitlements:

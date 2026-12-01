@@ -480,7 +480,19 @@ xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS \
   -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
-Do not commit `ios/Config/Local.xcconfig` or the generated `ios/*.xcodeproj`.
+To install on a connected iPhone (a free Personal Team can sign the App Group
+and shared keychain, but its profiles expire after 7 days):
+
+```bash
+xcodebuild build -project DeepFindIOS.xcodeproj -scheme DeepFindIOS \
+  -destination 'id=<device-udid>' -derivedDataPath /tmp/deepfind-ios -allowProvisioningUpdates
+xcrun devicectl device install app --device <device-udid> /tmp/deepfind-ios/Build/Products/Debug-iphoneos/DeepFindIOS.app
+```
+
+Use `xcrun devicectl list devices` to find the UDID.
+
+Do not commit `ios/Config/Local.xcconfig`, the generated `ios/*.xcodeproj`, or
+the `Info.plist` and `.entitlements` files that XcodeGen writes from `project.yml`.
 
 ## How It Works
 

@@ -52,6 +52,8 @@ final class SessionCookieInstallerTests: XCTestCase {
         XCTAssertTrue(cookie.isHTTPOnly)
         XCTAssertTrue(cookie.isSecure)
         XCTAssertEqual(cookie.domain, "mac.tail1234.ts.net")
+        let expires = try XCTUnwrap(cookie.expiresDate, "Max-Age must be parsed so ensureValid() can skip fresh cookies")
+        XCTAssertEqual(expires.timeIntervalSinceNow, 2_592_000, accuracy: 60)
     }
 
     func testEnsureValidRefreshesCookieExpiringSoon() async throws {
