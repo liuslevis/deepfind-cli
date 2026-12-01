@@ -6,13 +6,10 @@ import Foundation
 final class SetupModel: ObservableObject {
     @Published var urlText: String
     @Published var tokenText = ""
-    /// Non-nil while waiting for the user to confirm a host they have not confirmed before.
-    @Published var hostToConfirm: String?
     @Published var errorMessage: String?
     @Published private(set) var isWorking = false
 
     let hasStoredToken: Bool
-    private var pendingURL: URL?
     private let transport: HTTPTransport
     private let tokenStore: TokenStoring
     private let configurationStore: ConfigurationStoring
@@ -30,48 +27,37 @@ final class SetupModel: ObservableObject {
         self.configurationStore = configurationStore
         self.installCookie = installCookie
         self.onComplete = onComplete
-        urlText = configurationStore.load()?.baseURL.absoluteString ?? "https://\(defaultHost ?? "")"
+        urlText = configurationStore.load().map { Self.urlTextWithDefaultPort($0.baseURL) }
+            ?? Self.defaultURLText(host: defaultHost)
         hasStoredToken = !(tokenStore.load() ?? "").isEmpty
     }
 
-    /// Step 1: validate, then either ask for host confirmation or connect.
+    static let defaultPort = 62000
+
+    static func defaultURLText(host: String?) -> String {
+        guard let host = host?.trimmingCharacters(in: .whitespaces), !host.isEmpty else { return "https://" }
+        return "https://\(host):\(defaultPort)"
+    }
+
+    /// Saved URLs from before the :62000 default are shown with the default port; explicit ports are kept.
+    static func urlTextWithDefaultPort(_ url: URL) -> String {
+        guard url.port == nil, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url.absoluteString
+        }
+        components.port = defaultPort
+        return components.url?.absoluteString ?? url.absoluteString
+    }
+
+    /// Step 1: validate, then connect.
     func submit() async {
         errorMessage = nil
-        let url: URL
         do {
-            url = try BaseURLValidator.validate(urlText)
+            await connect(try BaseURLValidator.validate(urlText))
         } catch let error as BaseURLError {
             errorMessage = SetupFailure.invalidURL(error).userMessage
-            return
         } catch {
             errorMessage = SetupFailure.invalidURL(.invalid).userMessage
-            return
         }
-        let host = url.host?.lowercased() ?? ""
-        if host == configurationStore.load()?.confirmedHost {
-            await connect(url)
-        } else {
-            pendingURL = url
-            hostToConfirm = host
-        }
-    }
-
-    func confirmHost() async {
-        guard let url = pendingURL else { return }
-        hostToConfirm = nil
-        pendingURL = nil
-        await connect(url)
-    }
-
-    func cancelHostConfirmation() {
-        hostToConfirm = nil
-        pendingURL = nil
-    }
-
-    /// The alert binding is reset before the confirm button's `Task` runs, so only hide the
-    /// alert here; clearing `pendingURL` would make `confirmHost()` a no-op.
-    func hostConfirmationDismissed() {
-        hostToConfirm = nil
     }
 
     /// Steps 2–7. Leaving the token field empty keeps the stored token.

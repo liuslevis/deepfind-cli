@@ -485,6 +485,9 @@ xcodebuild test -project DeepFindIOS.xcodeproj -scheme DeepFindIOS \
   -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
+The setup screen prefills `https://<DF_DEFAULT_HOST>:62000`. To serve the tailnet
+HTTPS endpoint on that port, run `tailscale serve --bg --https=62000 62000`.
+
 To install on a connected iPhone (a free Personal Team can sign the App Group
 and shared keychain, but its profiles expire after 7 days):
 

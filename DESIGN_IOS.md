@@ -255,7 +255,7 @@ Base URL 必须满足：
 - 不包含用户名或密码；
 - 不包含 path（或仅为 `/`）、query 或 fragment；
 - host 以 `.ts.net` 结尾；
-- 首次连接时向用户展示完整 host 并要求确认，确认后固定保存；之后 host 变化需要重新确认。
+- 连接成功后保存 host；不再弹出 host 确认提示。
 
 若需要支持 Tailscale 自定义域名，作为显式的高级选项，不放宽默认校验。
 
@@ -770,7 +770,7 @@ Phase 1 每次分享创建新 chat：
 
 ```text
 SetupModel
-  1. BaseURLValidator.validate(raw)            → URL 或错误；向用户展示 host 并确认
+  1. BaseURLValidator.validate(raw)            → URL 或错误；校验通过后直接连接
   2. GET  /api/health                          → requires_token
   3. GET  /api/chats（Bearer）                  → 验证 Token（requires_token=true 时）
   4. POST /api/session（Bearer）                → Set-Cookie: deepfind_session

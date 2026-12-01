@@ -47,17 +47,5 @@ struct SetupView: View {
                 }
             }
         }
-        .alert(
-            "确认服务器",
-            isPresented: Binding(
-                get: { model.hostToConfirm != nil },
-                set: { if !$0 { model.hostConfirmationDismissed() } }
-            )
-        ) {
-            Button("取消", role: .cancel) { model.cancelHostConfirmation() }
-            Button("确认并连接") { Task { await model.confirmHost() } }
-        } message: {
-            Text("将连接到：\n\(model.hostToConfirm ?? "")\n\n请确认这是你自己的 DeepFind 服务。")
-        }
     }
 }

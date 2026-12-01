@@ -53,9 +53,13 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
           NSExtensionAttributes:
-            NSExtensionActivationRule:
-              NSExtensionActivationSupportsWebURLWithMaxCount: 1
-              NSExtensionActivationSupportsText: true
+            # Predicate (not dictionary) rule: apps like Bilibili attach a cover image next to the
+            # link/text, and dictionary rules hide the extension when any attachment type is unlisted.
+            NSExtensionActivationRule: >-
+              SUBQUERY (extensionItems, $extensionItem, SUBQUERY ($extensionItem.attachments, $attachment,
+              ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url"
+              OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.text"
+              ).@count >= 1).@count >= 1
     entitlements:
       path: DeepFindShareExtension/DeepFindShareExtension.entitlements
       properties:

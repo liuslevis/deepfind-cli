@@ -146,22 +146,18 @@ final class SetupModelTests: XCTestCase {
     func testPrefillsDefaultHostOnlyWithoutSavedConfiguration() {
         let prefilled = SetupModel(transport: transport, tokenStore: tokens, configurationStore: configurations,
                                    defaultHost: "mmbp.tail1234.ts.net", installCookie: { _, _ in }, onComplete: { _ in })
-        XCTAssertEqual(prefilled.urlText, "https://mmbp.tail1234.ts.net")
+        XCTAssertEqual(prefilled.urlText, "https://mmbp.tail1234.ts.net:62000")
 
         configurations.configuration = DeepFindConfiguration(baseURL: testBaseURL, confirmedHost: "mac.tail1234.ts.net", requiresToken: false)
         let saved = SetupModel(transport: transport, tokenStore: tokens, configurationStore: configurations,
                                defaultHost: "mmbp.tail1234.ts.net", installCookie: { _, _ in }, onComplete: { _ in })
-        XCTAssertEqual(saved.urlText, testBaseURL.absoluteString)
-    }
+        XCTAssertEqual(saved.urlText, "https://mac.tail1234.ts.net:62000")
 
-    func testNewHostRequiresConfirmationBeforeAnyRequest() async {
-        let model = makeModel()
-
-        await model.submit()
-
-        XCTAssertEqual(model.hostToConfirm, "mac.tail1234.ts.net")
-        let count = await transport.requests.count
-        XCTAssertEqual(count, 0)
+        configurations.configuration = DeepFindConfiguration(baseURL: URL(string: "https://mac.tail1234.ts.net:8443")!,
+                                                             confirmedHost: "mac.tail1234.ts.net", requiresToken: false)
+        let explicitPort = SetupModel(transport: transport, tokenStore: tokens, configurationStore: configurations,
+                                      defaultHost: "mmbp.tail1234.ts.net", installCookie: { _, _ in }, onComplete: { _ in })
+        XCTAssertEqual(explicitPort.urlText, "https://mac.tail1234.ts.net:8443")
     }
 
     func testSuccessfulSetupSavesTokenCookieAndConfiguration() async {
@@ -172,7 +168,6 @@ final class SetupModelTests: XCTestCase {
         model.tokenText = "tok"
 
         await model.submit()
-        await model.confirmHost()
 
         XCTAssertNil(model.errorMessage)
         XCTAssertEqual(tokens.token, "tok")
@@ -180,19 +175,6 @@ final class SetupModelTests: XCTestCase {
         let expected = DeepFindConfiguration(baseURL: testBaseURL, confirmedHost: "mac.tail1234.ts.net", requiresToken: true)
         XCTAssertEqual(configurations.configuration, expected)
         XCTAssertEqual(completed, [expected])
-    }
-
-    func testAlertDismissalBeforeConfirmStillConnects() async {
-        await transport.on("GET", "/api/health", .json(["requires_token": false]))
-        let model = makeModel()
-
-        await model.submit()
-        // SwiftUI resets the alert binding before the confirm button's Task runs.
-        model.hostConfirmationDismissed()
-        await model.confirmHost()
-
-        XCTAssertNil(model.errorMessage)
-        XCTAssertEqual(completed.count, 1)
     }
 
     // A-04
@@ -234,7 +216,6 @@ final class SetupModelTests: XCTestCase {
 
         await model.submit()
 
-        XCTAssertNil(model.hostToConfirm, "confirmed host should not be asked again")
         XCTAssertTrue(model.errorMessage?.contains("Tailscale") ?? false)
         XCTAssertEqual(configurations.configuration, existing)
         XCTAssertEqual(tokens.token, "old")
