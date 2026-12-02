@@ -14,6 +14,7 @@ LOGGER = logging.getLogger("deepfind.rag.indexer")
 DENSE_VECTOR = "dense"
 SPARSE_VECTOR = "sparse"
 PAYLOAD_INDEX_FIELDS = ["source", "source_type", "tags", "source_sha256"]
+EMBEDDING_BATCH_SIZE = 16
 
 
 class IndexError_(RuntimeError):
@@ -150,9 +151,12 @@ class Indexer:
         )
         if not chunks:
             return 0
-        points = self._embed_points(chunks)
-        self.client.upsert(collection_name=self.collection, points=points)
-        return len(points)
+        indexed = 0
+        for start in range(0, len(chunks), EMBEDDING_BATCH_SIZE):
+            points = self._embed_points(chunks[start : start + EMBEDDING_BATCH_SIZE])
+            self.client.upsert(collection_name=self.collection, points=points)
+            indexed += len(points)
+        return indexed
 
     def delete_source(self, source: str) -> None:
         from qdrant_client import models

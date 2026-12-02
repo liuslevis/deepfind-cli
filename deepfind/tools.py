@@ -21,6 +21,7 @@ from .bili_transcribe import (
     MissingDependencyError,
     TranscriptionError,
     parse_bili_id,
+    parse_bili_ref,
     resolve_bili_bin,
     transcribe_bili_audio,
 )
@@ -1375,7 +1376,8 @@ class Toolset:
             ),
             self._function_spec(
                 "bili_transcribe",
-                "Transcribe Bilibili video audio by URL or BVID, then summarize it for the research query with qwen-plus.",
+                "Transcribe Bilibili video audio by URL or BVID, then summarize it for the research query. "
+                "For multipart videos, preserve the full URL with ?p=N to select and cache one part.",
                 {
                     "type": "object",
                     "properties": {
@@ -1388,7 +1390,8 @@ class Toolset:
             ),
             self._function_spec(
                 "bili_transcribe_full",
-                "Transcribe Bilibili video audio by URL or BVID and return the full transcript.",
+                "Transcribe Bilibili video audio by URL or BVID and return the full transcript. "
+                "For multipart videos, preserve the full URL with ?p=N to select one part.",
                 {
                     "type": "object",
                     "properties": {
@@ -1401,7 +1404,7 @@ class Toolset:
             self._function_spec(
                 "bili_summary",
                 "Transcribe a Bilibili video by URL or BVID, write a Markdown summary document to "
-                "doc/video/bili/<BVID>/text/summary.md, and return its absolute path in data.summary_path. "
+                "doc/video/bili/<BVID>[_pN]/text/summary.md, and return its absolute path in data.summary_path. "
                 "Use this whenever the user asks to summarize a Bilibili video, and especially before send_kindle: "
                 "pass data.summary_path straight into send_kindle.file_paths. "
                 "Never guess a summary file path, because the file only exists after this tool runs.",
@@ -2840,10 +2843,11 @@ class Toolset:
             },
         )
 
-    def _transcribe_bili_audio_data(self, bili_id: str) -> dict[str, str]:
+    def _transcribe_bili_audio_data(self, bili_id: str) -> dict[str, Any]:
         return transcribe_bili_audio(
             bili_id,
             bili_bin=self.settings.bili_bin,
+            ytdlp_bin=self.settings.ytdlp_bin,
             ffmpeg_bin=self.settings.ffmpeg_bin,
             asr_model=self.settings.asr_model,
             audio_dir=self.settings.audio_dir,
@@ -2945,16 +2949,17 @@ class Toolset:
         except OSError:
             return
 
-    def _bili_summary_cache_path(self, audio_root: Path, bili_id: str, query: str) -> Path:
-        return self._summary_cache_path(audio_root, "bili", bili_id, query)
+    def _bili_summary_cache_path(self, audio_root: Path, resource_id: str, query: str) -> Path:
+        return self._summary_cache_path(audio_root, "bili", resource_id, query)
 
     def _load_cached_bili_summary(
         self,
         audio_root: Path,
         bili_id: str,
+        resource_id: str,
         query: str,
     ) -> dict[str, Any] | None:
-        cache_path = self._bili_summary_cache_path(audio_root, bili_id, query)
+        cache_path = self._bili_summary_cache_path(audio_root, resource_id, query)
         cached = self._load_cached_summary(
             cache_path,
             id_key="bili_id",
@@ -2972,10 +2977,11 @@ class Toolset:
         self,
         audio_root: Path,
         bili_id: str,
+        resource_id: str,
         query: str,
         data: dict[str, Any],
     ) -> None:
-        cache_path = self._bili_summary_cache_path(audio_root, bili_id, query)
+        cache_path = self._bili_summary_cache_path(audio_root, resource_id, query)
         payload = {
             "bili_id": bili_id,
             "query": query,
@@ -2986,6 +2992,8 @@ class Toolset:
             "summary": data.get("summary", ""),
             "summary_chars": data.get("summary_chars", 0),
         }
+        if data.get("bili_page") is not None:
+            payload["bili_page"] = data["bili_page"]
         self._store_cached_summary(cache_path, payload)
 
     def _youtube_audio_summary_cache_path(self, audio_root: Path, youtube_id: str, query: str) -> Path:
@@ -3066,17 +3074,26 @@ class Toolset:
                 "error": "query cannot be empty",
             }
         try:
-            resolved_id = parse_bili_id(bili_id)
+            video_ref = parse_bili_ref(bili_id)
+            resolved_id = video_ref.bvid
+            resource_id = video_ref.resource_id
             audio_root = resolve_audio_root(self.settings.audio_dir)
-            cached = self._load_cached_bili_summary(audio_root, resolved_id, normalized_query)
+            cached = self._load_cached_bili_summary(
+                audio_root,
+                resolved_id,
+                resource_id,
+                normalized_query,
+            )
             if cached is not None:
+                if video_ref.page is not None:
+                    cached["bili_page"] = video_ref.page
                 return {
                     "ok": True,
                     "tool": "bili_transcribe",
                     "data": cached,
                 }
 
-            data = self._transcribe_bili_audio_data(resolved_id)
+            data = self._transcribe_bili_audio_data(bili_id)
             summary, chunk_count = summarize_transcript_for_query(
                 self.settings.new_client(),
                 transcript=data["transcript"],
@@ -3107,7 +3124,15 @@ class Toolset:
             "summary_chars": len(summary),
             "transcript": summary,
         }
-        self._store_cached_bili_summary(audio_root, data["bili_id"], normalized_query, result_data)
+        if data.get("bili_page") is not None:
+            result_data["bili_page"] = data["bili_page"]
+        self._store_cached_bili_summary(
+            audio_root,
+            data["bili_id"],
+            data.get("resource_id", resource_id),
+            normalized_query,
+            result_data,
+        )
         return {
             "ok": True,
             "tool": "bili_transcribe",
@@ -3131,6 +3156,7 @@ class Toolset:
             "tool": "bili_transcribe_full",
             "data": {
                 "bili_id": data["bili_id"],
+                **({"bili_page": data["bili_page"]} if data.get("bili_page") is not None else {}),
                 "transcript_path": data["transcript_path"],
                 "transcript": data["transcript"],
             },
@@ -3146,9 +3172,11 @@ class Toolset:
         normalized_title = (title or "").strip()
         normalized_focus = (focus or "").strip()
         try:
-            resolved_id = parse_bili_id(bili_id)
+            video_ref = parse_bili_ref(bili_id)
+            resolved_id = video_ref.bvid
+            resource_id = video_ref.resource_id
             video_root = resolve_audio_root(self.settings.audio_dir)
-            resources = video_resource_paths(video_root, "bili", resolved_id, create=True)
+            resources = video_resource_paths(video_root, "bili", resource_id, create=True)
             summary_path = resources.text / "summary.md"
 
             if not refresh and summary_path.is_file():
@@ -3159,6 +3187,7 @@ class Toolset:
                         "tool": "bili_summary",
                         "data": {
                             "bili_id": resolved_id,
+                            **({"bili_page": video_ref.page} if video_ref.page is not None else {}),
                             "title": normalized_title,
                             "focus": normalized_focus,
                             "summary_path": str(summary_path),
@@ -3169,13 +3198,13 @@ class Toolset:
                         },
                     }
 
-            data = self._transcribe_bili_audio_data(resolved_id)
+            data = self._transcribe_bili_audio_data(bili_id)
             summary, chunk_count = summarize_transcript_to_markdown(
                 self.settings.new_client(),
                 transcript=data["transcript"],
                 title=normalized_title,
                 focus=normalized_focus,
-                source_url=_bili_video_url(resolved_id),
+                source_url=video_ref.download_value,
                 model=self.settings.model,
                 api_mode=self.settings.api_mode,
             )
@@ -3213,6 +3242,7 @@ class Toolset:
             "tool": "bili_summary",
             "data": {
                 "bili_id": data["bili_id"],
+                **({"bili_page": data["bili_page"]} if data.get("bili_page") is not None else {}),
                 "title": normalized_title,
                 "focus": normalized_focus,
                 "summary_model": self.settings.model,

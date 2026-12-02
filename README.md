@@ -513,7 +513,8 @@ the `Info.plist` and `.entitlements` files that XcodeGen writes from `project.ym
 ## Video Transcription Tools
 
 `bili_transcribe(bili_id, query)` accepts a Bilibili video URL or `BV...` ID, runs download + ASR if needed,
-then returns a query-focused summary. Use `bili_transcribe_full(bili_id)` when you need the full transcript.
+then returns a query-focused summary. For multipart videos, pass a full URL with `?p=N`; each part uses an
+independent cache such as `BV..._p31`. Use `bili_transcribe_full(bili_id)` when you need the full transcript.
 
 `bili_summary(bili_id, title, focus, refresh)` transcribes the video, writes a standalone Markdown document to
 `doc/video/bili/<BVID>/text/summary.md`, and returns its absolute path as `data.summary_path`. Pass that path

@@ -1718,6 +1718,7 @@ class ToolsetTests(unittest.TestCase):
         transcribe_mock.assert_called_once_with(
             "https://www.bilibili.com/video/BV1cgPSzeEj5",
             bili_bin=toolset.settings.bili_bin,
+            ytdlp_bin=toolset.settings.ytdlp_bin,
             ffmpeg_bin=toolset.settings.ffmpeg_bin,
             asr_model=toolset.settings.asr_model,
             audio_dir=toolset.settings.audio_dir,

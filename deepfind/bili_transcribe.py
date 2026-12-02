@@ -4,9 +4,11 @@ import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
-from urllib.parse import urljoin, urlparse
+from typing import Any
+from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
@@ -24,7 +26,7 @@ from .asr import (
     load_text,
     write_text,
 )
-from .youtube_audio_transcribe import resolve_ffmpeg_bin
+from .youtube_audio_transcribe import resolve_ffmpeg_bin, resolve_ytdlp_bin
 from .video_resources import video_resource_paths
 
 BVID_PATTERN = re.compile(r"(BV[0-9A-Za-z]{10})")
@@ -45,14 +47,46 @@ class BiliDownloadError(BiliTranscribeError):
     """Raised when audio download fails."""
 
 
-def parse_bili_id(value: str) -> str:
+@dataclass(frozen=True)
+class BiliVideoRef:
+    bvid: str
+    page: int | None = None
+
+    @property
+    def resource_id(self) -> str:
+        if self.page is None:
+            return self.bvid
+        return f"{self.bvid}_p{self.page}"
+
+    @property
+    def download_value(self) -> str:
+        if self.page is None:
+            return self.bvid
+        return f"https://www.bilibili.com/video/{self.bvid}?p={self.page}"
+
+
+def _parse_page(value: str) -> int | None:
+    parsed = urlparse(value)
+    values = parse_qs(parsed.query).get("p")
+    if not values:
+        return None
+    try:
+        page = int(values[0])
+    except ValueError as exc:
+        raise InvalidBiliIdError("Bilibili page parameter p must be a positive integer.") from exc
+    if page < 1:
+        raise InvalidBiliIdError("Bilibili page parameter p must be a positive integer.")
+    return page
+
+
+def parse_bili_ref(value: str) -> BiliVideoRef:
     raw = value.strip()
     if not raw:
         raise InvalidBiliIdError("bili_id cannot be empty.")
 
     match = BVID_PATTERN.search(raw)
     if match:
-        return match.group(1)
+        return BiliVideoRef(match.group(1), _parse_page(raw))
 
     parsed = urlparse(raw)
     if parsed.scheme in {"http", "https"} and parsed.hostname == BILI_SHORT_HOST:
@@ -65,12 +99,20 @@ def parse_bili_id(value: str) -> str:
         redirect_url = urljoin(raw, response.headers.get("location", ""))
         match = BVID_PATTERN.search(redirect_url)
         if match:
-            return match.group(1)
+            return BiliVideoRef(match.group(1), _parse_page(redirect_url))
 
     raise InvalidBiliIdError(
         "Invalid bili_id. Provide a Bilibili URL, b23.tv short URL, "
         "or BVID like BV1cgPSzeEj5."
     )
+
+
+def parse_bili_id(value: str) -> str:
+    return parse_bili_ref(value).bvid
+
+
+def parse_bili_resource_id(value: str) -> str:
+    return parse_bili_ref(value).resource_id
 
 
 def resolve_bili_bin(configured_bin: str | None) -> str:
@@ -147,6 +189,9 @@ def ensure_segments(
     bili_bin: str | None,
     timeout: int,
     ffmpeg_bin: str | None = None,
+    *,
+    page: int | None = None,
+    ytdlp_bin: str | None = None,
 ) -> list[Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
     segments = find_segments(output_dir)
@@ -155,8 +200,21 @@ def ensure_segments(
 
     source_audio = find_source_audio(output_dir)
     if source_audio is None:
-        resolved_bin = resolve_bili_bin(bili_bin)
-        command = [resolved_bin, "audio", bili_id, "--no-split", "-o", str(output_dir)]
+        if page is None:
+            resolved_bin = resolve_bili_bin(bili_bin)
+            command = [resolved_bin, "audio", bili_id, "--no-split", "-o", str(output_dir)]
+        else:
+            resolved_bin = resolve_ytdlp_bin(ytdlp_bin)
+            command = [
+                resolved_bin,
+                "--no-update",
+                "--no-playlist",
+                "-f",
+                "bestaudio/best",
+                "-o",
+                str(output_dir / "source.%(ext)s"),
+                f"https://www.bilibili.com/video/{bili_id}?p={page}",
+            ]
         try:
             proc = subprocess.run(
                 command,
@@ -230,39 +288,48 @@ def transcribe_bili_audio(
     bili_id: str,
     *,
     bili_bin: str | None = None,
+    ytdlp_bin: str | None = None,
     ffmpeg_bin: str | None = None,
     asr_model: str = DEFAULT_ASR_MODEL,
     audio_dir: str | None = None,
     timeout: int = 90,
-) -> dict[str, str]:
-    resolved_id = parse_bili_id(bili_id)
+) -> dict[str, Any]:
+    video_ref = parse_bili_ref(bili_id)
+    resolved_id = video_ref.bvid
+    resource_id = video_ref.resource_id
     audio_root = resolve_audio_root(audio_dir)
-    cached = load_cached_transcript(audio_root, resolved_id)
+    cached = load_cached_transcript(audio_root, resource_id)
     if cached:
         transcript_path, transcript = cached
         return {
             "bili_id": resolved_id,
+            "bili_page": video_ref.page,
+            "resource_id": resource_id,
             "transcript_path": str(transcript_path),
             "transcript": transcript,
         }
 
-    with _transcription_lock(resolved_id):
-        cached = load_cached_transcript(audio_root, resolved_id)
+    with _transcription_lock(resource_id):
+        cached = load_cached_transcript(audio_root, resource_id)
         if cached:
             transcript_path, transcript = cached
             return {
                 "bili_id": resolved_id,
+                "bili_page": video_ref.page,
+                "resource_id": resource_id,
                 "transcript_path": str(transcript_path),
                 "transcript": transcript,
             }
 
-        resources = video_resource_paths(audio_root, "bili", resolved_id, create=True)
+        resources = video_resource_paths(audio_root, "bili", resource_id, create=True)
         segments = ensure_segments(
             resolved_id,
             output_dir=resources.audio,
             bili_bin=bili_bin,
             timeout=timeout,
             ffmpeg_bin=ffmpeg_bin,
+            page=video_ref.page,
+            ytdlp_bin=ytdlp_bin,
         )
         transcript = transcribe_segments(segments, asr_model=asr_model)
 
@@ -270,6 +337,8 @@ def transcribe_bili_audio(
         write_text(transcript_path, transcript)
         return {
             "bili_id": resolved_id,
+            "bili_page": video_ref.page,
+            "resource_id": resource_id,
             "transcript_path": str(transcript_path),
             "transcript": transcript,
         }
@@ -283,6 +352,8 @@ __all__ = [
     "MissingDependencyError",
     "TranscriptionError",
     "parse_bili_id",
+    "parse_bili_ref",
+    "parse_bili_resource_id",
     "resolve_audio_root",
     "transcribe_bili_audio",
 ]

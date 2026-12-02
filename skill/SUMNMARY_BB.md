@@ -97,18 +97,22 @@ agent 默认由 Copilot CLI 驱动（`copilot -p --model gemini-4-carbon --allow
 
 ## 转译记录
 
-<!-- 2026-12-01 运行记录：D-1=2026-11-30。页面共 40 条，抓取筛出 3 条 Bloomberg/BB（D-1 3 条）；新转译 3 条、发送 3 封；其余 37 条其他频道/非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：3 次 235（smtp.qq.com），证据见 tmp/daily-bb-logs/run_batch_1201.log 与 2026-12-01_07-00-02.agent-1.log。date_conflicts：BV1gT1QzbEXM（正文提及日程 12/2，标题 11/30，实为周一开盘节目，不阻塞）、BV1Ku1mzrEL1（正文提及商品日期 11/1 且为美东 11/29 周日节目，标题 11/30，不阻塞）。 -->
+<!-- 2026-12-02 运行记录：D-1=2026-12-01。页面共 40 条，抓取筛出 4 条 Bloomberg/BB（D-1 4 条）；累计新转译 4 条、发送 4 封（首轮完成前 3 条转译与发送，第 4 条 BV1nG1azWEtm 因 02:23:27 长视频转写耗时触发等待超时；次轮按幂等跳过已发 3 条，仅补完成第 4 条摘要、PDF、发送与归档）；其余 36 条其他频道（ABC/CNN/NBC/CBS/CNBC/BBC/MSNBC/FOX 等）及非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：共 4 次 235（smtp.qq.com），证据见 tmp/daily-bb-logs/run_batch_1202.log（3 个 235）与 tmp/daily-bb-logs/run_batch_1202_2.log、2026-12-02_07-00-01.agent-2.log（1 个 235）。date_conflicts：BV1qB1hz2EGh（body cites 12/11 but upload title is 12/01，正文提及 12/11 政府拨款截止与 12/7 人事日程，实为当期节目，不阻塞）、BV1nG1azWEtm（body cites 12/10 but upload title is 12/01，正文提及 12/3 听证、12/9 议息与 12/10 日程，实为当期节目，不阻塞）。 -->
+
+| Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
+|---|---|---|---|---|
+| 12/01 BB China Show | 261201 Bloomberg｜The China Show | https://www.bilibili.com/video/BV1Da1az6ES3 | 是 | 是 2026-12-02 07:05 |
+| 12/01 BB Asia Trade P1 | 261201 Bloomberg｜The Asia Trade P1 | https://www.bilibili.com/video/BV1Ls1azLEEb | 是 | 是 2026-12-02 07:09 |
+| 12/01 BB Balance of Power | 261201 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1qB1hz2EGh | 是 | 是 2026-12-02 07:14 |
+| 12/01 BB Surveilliance | 261201 Bloomberg Surveilliance | https://www.bilibili.com/video/BV1nG1azWEtm | 是 | 是 2026-12-02 07:29 |
+
+### 历史记录（不属于当前 D-1）
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
 | 11/30 BB Asia Trade | 261130 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV1gT1QzbEBz | 是 | 是 2026-12-01 07:07 |
 | 11/30 BB China Show | 261130 Bloomberg｜The China Show | https://www.bilibili.com/video/BV1gT1QzbEXM | 是 | 是 2026-12-01 07:15 |
 | 11/30 BB This Weekend P2 | 261130 Bloomberg This Weekend p2 | https://www.bilibili.com/video/BV1Ku1mzrEL1 | 是 | 是 2026-12-01 07:24 |
-
-### 历史记录（不属于当前 D-1）
-
-| Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
-|---|---|---|---|---|
 | 11/29 BB - Next Africa | 261129 Bloomberg - Next Africa | https://www.bilibili.com/video/BV12m1Vz2EU9 | 是 | 是 2026-11-30 07:04 |
 | 11/29 BB This Weekend P1 | 261129 Bloomberg This Weekend p1 | https://www.bilibili.com/video/BV19u1Gz9Er2 | 是 | 是 2026-11-30 07:08 |
 | 11/27 BB Daybreak Eruop | 261127 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV1kH1KzHE6Y | 是 | 是 2026-11-29 07:36 |
@@ -142,10 +146,6 @@ agent 默认由 Copilot CLI 驱动（`copilot -p --model gemini-4-carbon --allow
 | 11/18 BB Surveillance 财经观察 P2 | 261118 Bloomberg Surveillance 财经观察 P2 | https://www.bilibili.com/video/BV1ows269EUH | 是 | 是 2026-11-19 07:42 |
 | 11/18 BB Tech | 261118 Bloomberg Tech | https://www.bilibili.com/video/BV1fZs164Evi | 是 | 是 2026-11-19 07:42 |
 | 11/18 BB Surveillance 财经观察 P1 | 261118 Bloomberg Surveillance 财经观察 P1 | https://www.bilibili.com/video/BV1kvs26wE7N | 是 | 是 2026-11-19 07:42 |
-| 11/16 BB China Show P1 | 261116 Bloomberg｜The China Show P1 | https://www.bilibili.com/video/BV1DPsK6cEi8 | 是 | 是 2026-11-17 07:23 |
-| 11/16 BB Asia Trade P2 | 261116 Bloomberg｜The Asia Trade P2 | https://www.bilibili.com/video/BV19Dsc6WETu | 是 | 是 2026-11-17 07:23 |
-| 11/16 BB Asia Trade P1 | 261116 Bloomberg｜The Asia Trade P1 | https://www.bilibili.com/video/BV13Rsc6QEMX | 是 | 是 2026-11-17 07:23 |
-| 11/16 BB Weekend | 261116 Bloomberg Weekend | https://www.bilibili.com/video/BV188WZ63E4M | 是 | 是 2026-11-17 07:23 |
 
 > Yahoo Finance 那条是用户指定的**例外**（非 Bloomberg/BB，不在 D-1 抓取列表里），当时临时用只含该条的列表跑 `run_batch.py --uploads <临时列表>` 单条发送，仅记录备查。
 
