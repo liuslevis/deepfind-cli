@@ -32,6 +32,12 @@ except ImportError:  # pragma: no cover - the helper can be cleaned out of tmp/
     def kindle_title(raw: str) -> tuple[str, bool]:
         return raw, False
 
+# Show-level skip rules (Asia Trade / Weekend). They must be applied here too:
+# run.ps1 retries whatever this script calls pending, so a skipped show would
+# otherwise look unfinished forever.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bb_rules import skip_reason
+
 # Titles come from ``bili user-videos`` / ``bili video``; the cache avoids
 # re-hitting the API per run.
 TITLES_CACHE = REPO_ROOT / "tmp" / "bili_titles.json"
@@ -142,6 +148,8 @@ def inspect(bvids: list[str]) -> list[dict[str, object]]:
                 "sent_at": sent_at,
                 "pdf": pdf.name if pdf else "",
                 "archived": archive.name if fresh and archive else "",
+                # Non-empty show label when the rule skips this item.
+                "skipped": skip_reason(upload_title),
             }
         )
     return rows
@@ -149,18 +157,34 @@ def inspect(bvids: list[str]) -> list[dict[str, object]]:
 
 def to_markdown(rows: list[dict[str, object]]) -> str:
     header = "| Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |\n|---|---|---|---|---|\n"
-    lines = [
-        f"| {row['kindle_title']} | {row['title']} | {row['url']} | "
-        f"{'是' if row['transcribed'] else '否'} | "
-        f"{'是 ' + str(row['sent_at']) if row['sent'] else '否'} |"
-        for row in rows
-    ]
+    lines: list[str] = []
+    for row in rows:
+        if row.get("skipped"):
+            # Rule-skipped shows are never transcribed or mailed; say so instead
+            # of the misleading "否 / 否", which reads as an unfinished job.
+            lines.append(
+                f"| {row['kindle_title']} | {row['title']} | {row['url']} | 跳过 | 跳过 |"
+            )
+            continue
+        lines.append(
+            f"| {row['kindle_title']} | {row['title']} | {row['url']} | "
+            f"{'是' if row['transcribed'] else '否'} | "
+            f"{'是 ' + str(row['sent_at']) if row['sent'] else '否'} |"
+        )
     return header + "\n".join(lines) + "\n"
 
 
 def pending_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    """Rows that still need work: not transcribed, or not (freshly) sent."""
-    return [row for row in rows if not row["transcribed"] or not row["sent"]]
+    """Rows that still need work: not transcribed, or not (freshly) sent.
+
+    Rule-skipped shows (Asia Trade / Weekend) are never pending: they are meant
+    to stay untranscribed and unsent, so counting them would fail every run.
+    """
+    return [
+        row
+        for row in rows
+        if not row.get("skipped") and (not row["transcribed"] or not row["sent"])
+    ]
 
 
 if __name__ == "__main__":

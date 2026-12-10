@@ -6,6 +6,8 @@ that agents used to write from scratch, so behaviour is repeatable and testable.
 
 What it does, per D-1 item (from ``tmp/bili_uploads.json``):
 
+0. skip shows excluded by rule (``Asia Trade`` / any ``Weekend`` show) before
+   anything else: no transcription, no PDF, no mail — see ``bb_rules.py``;
 1. skip anything already sent (idempotence: a ``doc/kd/<Kindle title>.md`` archive
    newer than the rendered PDF means the mail already went out);
 2. transcribe + summarize (``bili_summary``), re-running once with ``refresh=True``
@@ -55,6 +57,9 @@ try:
 except ImportError:  # pragma: no cover - keep legacy tmp/ copy working if it exists
     sys.path.insert(0, str(REPO_ROOT / "tmp"))
     from send_summaries_kindle import kindle_title  # type: ignore[no-redef]
+
+# Show-level skip rules (Asia Trade / Weekend): no transcription, no PDF, no mail.
+from bb_rules import skip_reason
 
 UPLOADS_PATH = REPO_ROOT / "tmp" / "bili_uploads.json"
 KINDLE_DIR = REPO_ROOT / "doc" / "kd"
@@ -175,6 +180,13 @@ def process(toolset, item: dict, dry_run: bool) -> dict[str, object]:
         "stem": stem,
     }
 
+    # Rule-skipped shows come first: even an old archive must not make the run
+    # look like it had work to do for a programme the user opted out of.
+    skipped = skip_reason(upload_title)
+    if skipped:
+        entry.update({"status": "skipped", "skipped_reason": skipped, "sent": False})
+        return entry
+
     if already_sent(stem, pdf, archive):
         entry.update({"status": "already_sent", "sent": True, "sent_at": ""})
         return entry
@@ -293,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
         "items": len(results),
         "sent": sum(1 for r in results if r.get("status") == "sent"),
         "already_sent": sum(1 for r in results if r.get("status") == "already_sent"),
+        "skipped": [r["bvid"] for r in results if r.get("status") == "skipped"],
         "failed": [r["bvid"] for r in results if r.get("status") in {"summary_failed", "summary_rejected"}],
         "smtp_failed": [r["bvid"] for r in results if r.get("status") == "smtp_failed"],
         "date_conflicts": [r["bvid"] for r in results if r.get("date_conflict")],
@@ -303,7 +316,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(
             f"items={summary['items']} sent={summary['sent']} "
-            f"already_sent={summary['already_sent']} failed={len(summary['failed'])} "
+            f"already_sent={summary['already_sent']} skipped={len(summary['skipped'])} "
+            f"failed={len(summary['failed'])} "
             f"smtp_failed={len(summary['smtp_failed'])}",
             flush=True,
         )
