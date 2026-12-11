@@ -89,11 +89,11 @@ class IdleUnloadTests(unittest.TestCase):
             with asr.gpu_asr_slot():
                 asr._asr_slot_model(asr.slot_index(), "Qwen/Qwen3-ASR-1.7B")
 
-        with patch.object(asr, "_MONOTONIC", return_value=asr._ASR_SLOTS[0].last_used + 3599):
+        with patch.object(asr, "_MONOTONIC", return_value=asr._ASR_SLOTS[0].last_used + 1799):
             self.assertEqual(asr.unload_idle_models(), [])
             self.assertIsNotNone(asr._ASR_SLOTS[0])
 
-        with patch.object(asr, "_MONOTONIC", return_value=asr._ASR_SLOTS[0].last_used + 3600):
+        with patch.object(asr, "_MONOTONIC", return_value=asr._ASR_SLOTS[0].last_used + 1800):
             self.assertEqual(asr.unload_idle_models(), ["Qwen/Qwen3-ASR-1.7B"])
 
         self.assertIsNone(asr._ASR_SLOTS[0])
@@ -121,27 +121,42 @@ class IdleUnloadTests(unittest.TestCase):
                 self.assertEqual(asr.unload_idle_models(), [])
         self.assertIsNotNone(asr._ASR_SLOTS[0])
 
-    def test_release_from_reaper_waits_for_busy_slot(self) -> None:
+    def test_reaper_skips_busy_slot(self) -> None:
         import threading
 
         started = threading.Event()
         finished = threading.Event()
 
-        def release_from_other_thread() -> None:
+        def hold_slot() -> None:
             with asr.gpu_asr_slot():
+                asr._ASR_SLOTS[0] = asr._LoadedASRModel(
+                    model=object(),
+                    backend="qwen3_asr",
+                    asr_model="Qwen/Qwen3-ASR-1.7B",
+                    device="cuda",
+                    last_used=0,
+                )
                 started.set()
                 finished.wait(5)
 
-        worker = threading.Thread(target=release_from_other_thread)
+        worker = threading.Thread(target=hold_slot)
         worker.start()
         try:
             self.assertTrue(started.wait(5))
-            # The reaper must block until the in-flight transcription releases the slot.
-            asr.release_gpu_memory()
-            self.assertEqual(self.fake_torch.cuda.empty_cache_calls, 1)
+            self.assertEqual(asr.unload_idle_models(idle_seconds=1), [])
+            self.assertIsNotNone(asr._ASR_SLOTS[0])
+            self.assertEqual(self.fake_torch.cuda.empty_cache_calls, 0)
         finally:
             finished.set()
             worker.join(5)
+
+    def test_idle_timer_starts_when_job_finishes(self) -> None:
+        with patch.object(asr, "_MONOTONIC", side_effect=[10, 70]):
+            with patch.object(asr, "load_model", side_effect=self._load):
+                with asr.gpu_asr_slot():
+                    asr._asr_slot_model(asr.slot_index(), "Qwen/Qwen3-ASR-1.7B")
+
+        self.assertEqual(asr._ASR_SLOTS[0].last_used, 70)
 
     def test_transcribe_segments_reuses_cached_model(self) -> None:
         calls: list[str] = []

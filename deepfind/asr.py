@@ -17,7 +17,7 @@ from typing import Any
 DEFAULT_ASR_MODEL = "Qwen/Qwen3-ASR-1.7B"
 SEGMENT_SECONDS = 300
 AUDIO_SUFFIXES = {".wav", ".mp3", ".m4a", ".flac"}
-DEFAULT_ASR_IDLE_UNLOAD_SECONDS = 3600
+DEFAULT_ASR_IDLE_UNLOAD_SECONDS = 1800
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _GPU_ASR_SEMAPHORE = Semaphore(1)
 
@@ -122,6 +122,10 @@ def gpu_asr_slot():
     try:
         yield slot_index(holder)
     finally:
+        if holder.owner is not None:
+            cached = _ASR_SLOTS[holder.owner]
+            if cached is not None:
+                _ASR_SLOTS[holder.owner] = cached.touched()
         if _SLOT_HOLDER.local is holder:
             _SLOT_HOLDER.local = None
         _GPU_ASR_SEMAPHORE.release()
@@ -229,15 +233,20 @@ def unload_idle_models(*, idle_seconds: float | None = None) -> list[str]:
     limit = asr_model_idle_unload_seconds() if idle_seconds is None else idle_seconds
     if limit is None or limit <= 0:
         return []
-    now = _MONOTONIC()
-    released: list[str] = []
-    for slot, cached in enumerate(_ASR_SLOTS):
-        if cached is None or now - cached.last_used < limit:
-            continue
-        name = cached.asr_model
-        if _unload_slot(slot, reason=f"idle for {now - cached.last_used:.0f}s"):
-            released.append(name)
-    return released
+    if not _GPU_ASR_SEMAPHORE.acquire(blocking=False):
+        return []
+    try:
+        now = _MONOTONIC()
+        released: list[str] = []
+        for slot, cached in enumerate(_ASR_SLOTS):
+            if cached is None or now - cached.last_used < limit:
+                continue
+            name = cached.asr_model
+            if _unload_slot(slot, reason=f"idle for {now - cached.last_used:.0f}s"):
+                released.append(name)
+        return released
+    finally:
+        _GPU_ASR_SEMAPHORE.release()
 
 
 def unload_all_models() -> list[str]:
