@@ -93,12 +93,26 @@ if (-not (Test-Path $python -PathType Leaf)) {
 New-Item -ItemType Directory -Force -Path $stateDir, $logDir | Out-Null
 
 if (Test-Path $pidFile -PathType Leaf) {
-    $existingPid = Get-Content $pidFile -ErrorAction SilentlyContinue
+    $existingPid = (Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($existingPid) {
+        $existingPid = $existingPid.Trim()
+    }
     $existingProcess = if ($existingPid -match "^\d+$") {
         Get-Process -Id $existingPid -ErrorAction SilentlyContinue
     }
     else {
         $null
+    }
+    if ($existingProcess) {
+        # The PID may have been reused by an unrelated process after the backend
+        # exited, so verify the command line still points at the backend before
+        # treating it as running.
+        $existingCommandLine = (Get-CimInstance Win32_Process `
+            -Filter "ProcessId=$existingPid" -ErrorAction SilentlyContinue).CommandLine
+        if ($existingCommandLine -notmatch 'deepfind\.web_api') {
+            Write-Host "Ignoring stale PID file: PID $existingPid is not the DeepFind backend."
+            $existingProcess = $null
+        }
     }
     if ($existingProcess) {
         if (-not $Restart) {

@@ -104,7 +104,17 @@ agent 默认由 Copilot CLI 驱动（`copilot -p --model gemini-4-carbon --allow
 
 ## 转译记录
 
-<!-- 2026-12-11 运行记录：D-1=2026-12-10。页面共抓取 40 条，筛出 5 条 D-1 Bloomberg/BB（BV18aC7z4EAa、BV1GxC7zhE2n、BV1j5CLzcEpv、BV1gGCrztEbh、BV1kxCjzrEFY，上架日期与节目日期均为 2026-12-10）；节目级跳过 0 条（无 Asia Trade / Weekend 条目）；全轮共新转译 5 条、发送 5 封（attempt 1 完成前 3 条 BV18aC7z4EAa、BV1GxC7zhE2n、BV1j5CLzcEpv 后因后台等待 600s 超时退出；attempt 2 清理残留进程后跑 run_batch.py --json，前 3 条命中 already_sent 幂等跳过，补完成剩余 2 条 BV1gGCrztEbh、BV1kxCjzrEFY）；其余 35 条其他频道（ABC/CNN/NBC/CBS/CNBC/BBC/MSNBC/FOX 等）及非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：5 封全部通过 smtp.qq.com:465 投递并写入 doc/kd/1210 BB China Show.md、doc/kd/1210 BB Surveilliance Fed Decide Special.md、doc/kd/1210 BB Balance of Power.md、doc/kd/1210 BB Surveilliance.md、doc/kd/1210 BB 凯文·沃什在第二次加息后发表讲话,预计2027年将有更多加息.md；显式 SMTP_LOGIN code=235 证据见会话日志 0d36a80e-e94f-48c3-bfef-74d676986881/events.jsonl（1 个显式 235：BV18aC7z4EAa 07:08；BV1GxC7zhE2n 07:16 与 BV1j5CLzcEpv 07:20 在该轮后台子进程完成后落盘 doc/kd，核对见 tmp/daily-bb-logs/2026-12-11_07-00-01.stdout.log）与会话日志 ec189827-d959-46e6-b9a5-96dda1e7a952/events.jsonl 及 tmp/daily-bb-logs/2026-12-11_07-00-01.agent-2.log（2 个显式 235：BV1gGCrztEbh 07:26、BV1kxCjzrEFY 07:30，均伴随 SMTP_SEND refused_recipients={}）。date_conflicts：attempt 2 REPORT 为 ["BV1gGCrztEbh"]（body cites 1/3 but upload title is 12/10，正文提及明年 1 月 3 日新一届国会就位）；连同前 3 条复核另有 BV1GxC7zhE2n（body cites 10/28 but upload title is 12/10，正文回顾 10 月 28 日以来市场情绪变化）、BV1j5CLzcEpv（body cites 12/4 but upload title is 12/10，正文提及 Nvidia 于 12 月 4 日推迟 10-Q 申报及维持至 3 月 19 日的短期拨款决议），均为 12/10 当期节目，不阻塞。 -->
+<!-- 2026-12-12 运行记录：D-1=2026-12-11。页面共抓取 40 条，筛出 5 条 D-1 Bloomberg/BB（BV1bTCxz1EDr、BV1bTCxz1Eph、BV1STCxz1EEJ、BV1PdCWzNEgZ、BV1K2CHzYEtB，上架日期与节目日期均为 2026-12-11）；节目级跳过 1 条（BV1bTCxz1Eph「261211 Bloomberg｜The Asia Trade」，命中 Asia Trade 规则，不转写、不生成 PDF、不发送）；本轮新转译 4 条、发送 4 封（BV1bTCxz1EDr、BV1STCxz1EEJ、BV1PdCWzNEgZ、BV1K2CHzYEtB）；其余 35 条其他频道（ABC/CNN/NBC/CBS/CNBC/BBC/MSNBC/FOX 等）及非 D-1 内容全部跳过，未转写、未生成 PDF、未发送。SMTP：共 4 次 235（smtp.qq.com:465，4 个显式 SMTP_LOGIN code=235 且 SMTP_SEND refused_recipients={}，已写入 doc/kd/1211 BB Balance of Power.md、doc/kd/1211 BB China Show.md、doc/kd/1211 BB Technology【节选】.md、doc/kd/1211 BB Surveilliance P1.md），证据见会话日志 815583b3-35f0-4d47-8c44-27a8174d9086/events.jsonl 与 tmp/daily-bb-logs/2026-12-12_07-00-01.agent-1.log（4 个 235，发送时间：07:05、07:12、07:14、07:18）。date_conflicts：["BV1bTCxz1EDr", "BV1STCxz1EEJ"]（BV1bTCxz1EDr：body cites 12/7 but upload title is 12/11，正文提及 12 月 7 日为以色列新总理 Eisenkot 之子去世三周年；BV1STCxz1EEJ：body cites 12/18 but upload title is 12/11，正文提及日本央行下次会议在 12 月 18 日；两者均为 12/11 当期节目，不阻塞）。 -->
+
+| Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
+|---|---|---|---|---|
+| 12/11 BB Balance of Power | 261211 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1bTCxz1EDr | 是 | 是 2026-12-12 07:05 |
+| 12/11 BB Asia Trade | 261211 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV1bTCxz1Eph | 跳过 | 跳过 |
+| 12/11 BB China Show | 261211 Bloomberg｜The China Show | https://www.bilibili.com/video/BV1STCxz1EEJ | 是 | 是 2026-12-12 07:12 |
+| 12/11 BB Technology【节选】 | 261211 Bloomberg Technology【节选】 | https://www.bilibili.com/video/BV1PdCWzNEgZ | 是 | 是 2026-12-12 07:14 |
+| 12/11 BB Surveilliance P1 | 261211 Bloomberg Surveilliance P1 | https://www.bilibili.com/video/BV1K2CHzYEtB | 是 | 是 2026-12-12 07:18 |
+
+### 历史记录（不属于当前 D-1）
 
 | Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
 |---|---|---|---|---|
@@ -113,11 +123,6 @@ agent 默认由 Copilot CLI 驱动（`copilot -p --model gemini-4-carbon --allow
 | 12/10 BB Balance of Power | 261210 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1j5CLzcEpv | 是 | 是 2026-12-11 07:20 |
 | 12/10 BB Surveilliance | 261210 Bloomberg Surveilliance | https://www.bilibili.com/video/BV1gGCrztEbh | 是 | 是 2026-12-11 07:26 |
 | 12/10 BB 凯文·沃什在第二次加息后发表讲话,预计2027年将有更多加息 | 261210 Bloomberg 凯文·沃什在第二次加息后发表讲话，预计2027年将有更多加息 | https://www.bilibili.com/video/BV1kxCjzrEFY | 是 | 是 2026-12-11 07:30 |
-
-### 历史记录（不属于当前 D-1）
-
-| Kindle 标题 | 上传标题 | BID 链接 | 转译 | 发送 |
-|---|---|---|---|---|
 | 12/09 BB Asia Trade | 261209 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV1J2CizfE3Q | 跳过 | 跳过 |
 | 12/09 BB China Show | 261209 Bloomberg｜The China Show | https://www.bilibili.com/video/BV1ESCizoEVv | 是 | 是 2026-12-10 07:05 |
 | 12/09 BB Balance of Power | 261209 Bloomberg Balance of Power | https://www.bilibili.com/video/BV1PLCvzwEV6 | 是 | 是 2026-12-10 07:09 |
@@ -157,10 +162,6 @@ agent 默认由 Copilot CLI 驱动（`copilot -p --model gemini-4-carbon --allow
 | 11/27 BB Daybreak Eruop | 261127 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV1kH1KzHE6Y | 是 | 是 2026-11-29 07:36 |
 | 11/27 BB Breif | 261127 Bloomberg Breif | https://www.bilibili.com/video/BV1Es1PzrERg | 是 | 是 2026-11-29 07:41 |
 | 11/28 Yahoo Finance ：Market Hang 人工智能贸易是否已改变？ | 261128 Yahoo Fiance ：Market Hang 人工智能贸易是否已改变？ | https://www.bilibili.com/video/BV1Js1PzrEyZ | 是 | 是 2026-11-29 08:08 |
-| 11/27 BB China Show P1 | 261127 Bloomberg｜The China Show P1 | https://www.bilibili.com/video/BV18J1Wz2EcT | 是 | 是 2026-11-28 07:06 |
-| 11/27 BB Asia Trade | 261127 Bloomberg｜The Asia Trade | https://www.bilibili.com/video/BV18J1Wz2EgF | 是 | 是 2026-11-28 07:13 |
-| 11/26 BB Daybreak Eruop | 261126 Bloomberg Daybreak Eruop | https://www.bilibili.com/video/BV11N1pzTERT | 是 | 是 2026-11-28 07:17 |
-| 11/26 BB -The Pulse | 261126 Bloomberg -The Pulse | https://www.bilibili.com/video/BV1KN1pzME9p | 是 | 是 2026-11-28 07:21 |
 
 > Yahoo Finance 那条是用户指定的**例外**（非 Bloomberg/BB，不在 D-1 抓取列表里），当时临时用只含该条的列表跑 `run_batch.py --uploads <临时列表>` 单条发送，仅记录备查。
 
