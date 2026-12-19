@@ -32,7 +32,7 @@ except ImportError:  # pragma: no cover - the helper can be cleaned out of tmp/
     def kindle_title(raw: str) -> tuple[str, bool]:
         return raw, False
 
-# Show-level skip rules (Asia Trade / Weekend). They must be applied here too:
+# Show allowlist (China Show / Surveillance). It must be applied here too:
 # run.ps1 retries whatever this script calls pending, so a skipped show would
 # otherwise look unfinished forever.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -177,8 +177,9 @@ def to_markdown(rows: list[dict[str, object]]) -> str:
 def pending_rows(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     """Rows that still need work: not transcribed, or not (freshly) sent.
 
-    Rule-skipped shows (Asia Trade / Weekend) are never pending: they are meant
-    to stay untranscribed and unsent, so counting them would fail every run.
+    Shows outside the China Show / Surveillance allowlist are never pending:
+    they are meant to stay untranscribed and unsent, so counting them would
+    fail every run.
     """
     return [
         row

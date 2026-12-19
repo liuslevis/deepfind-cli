@@ -1,4 +1,4 @@
-"""The daily run must skip The Asia Trade and every Weekend show entirely.
+"""The daily run must process only China Show and Surveillance.
 
 Skipped means: no transcription (no ``bili_summary`` call, so no ASR), no PDF,
 no SMTP — and, just as important, not "pending", because ``run.ps1`` retries
@@ -26,48 +26,47 @@ run_batch = _load("run_batch_under_test", "skill/scripts/run_batch.py")
 verify_videos = _load("verify_videos_under_test", "skill/scripts/verify_videos.py")
 
 
-def test_asia_trade_titles_are_skipped() -> None:
-    assert bb_rules.skip_reason("261203 Bloomberg｜The Asia Trade P1") == "Asia Trade"
-    assert bb_rules.skip_reason("261202 Bloomberg｜The Asia Trade") == "Asia Trade"
-    assert bb_rules.skip_reason("Asia Trade P2") == "Asia Trade"
-
-
-def test_every_weekend_show_is_skipped() -> None:
-    assert bb_rules.skip_reason("261109 Bloomberg Weekend") == "Weekend"
-    assert bb_rules.skip_reason("261130 Bloomberg This Weekend p2") == "Weekend"
-    assert bb_rules.skip_reason("261129 BB Weekend P1") == "Weekend"
-
-
-def test_other_shows_are_kept() -> None:
+def test_allowed_shows_are_kept() -> None:
     for title in (
         "261203 Bloomberg｜The China Show",
+        "261203 Bloomberg China Show P2",
+        "261203 Bloomberg Surveillance",
+        "261203 Bloomberg Surveilliance P1",
+    ):
+        assert bb_rules.skip_reason(title) == "", title
+
+
+def test_every_other_program_is_skipped() -> None:
+    for title in (
+        "261203 Bloomberg｜The Asia Trade P1",
+        "261109 Bloomberg Weekend",
         "261203 Bloomberg Balance of Power",
-        "261203 Bloomberg Surveilliance",
         "261125 Bloomberg Tech",
         "261127 Bloomberg Wall street week",
         "261203 Bloomberg Breif",
         "",
     ):
-        assert bb_rules.skip_reason(title) == "", title
+        assert bb_rules.skip_reason(title) == "Other program", title
 
 
 def test_skipped_item_never_reaches_transcription_or_smtp() -> None:
     # toolset=None would raise on the first bili_summary call, so reaching the
     # skip branch is itself the assertion that no ASR work was started.
-    for title, reason in (
-        ("261203 Bloomberg｜The Asia Trade P1", "Asia Trade"),
-        ("261130 Bloomberg This Weekend p2", "Weekend"),
+    for title in (
+        "261203 Bloomberg｜The Asia Trade P1",
+        "261130 Bloomberg This Weekend p2",
+        "261203 Bloomberg Balance of Power",
     ):
         entry = run_batch.process(None, {"bvid": "BVTEST00001", "title": title}, dry_run=False)
         assert entry["status"] == "skipped"
-        assert entry["skipped_reason"] == reason
+        assert entry["skipped_reason"] == "Other program"
         assert entry["sent"] is False
         assert "pdf" not in entry
 
 
 def test_dry_run_reports_skips_before_planning() -> None:
     entry = run_batch.process(
-        None, {"bvid": "BVTEST00002", "title": "261203 Bloomberg｜The Asia Trade"}, dry_run=True
+        None, {"bvid": "BVTEST00002", "title": "261203 Bloomberg Balance of Power"}, dry_run=True
     )
     assert entry["status"] == "skipped"
 
@@ -92,13 +91,13 @@ def test_verify_marks_skips_and_drops_them_from_pending(monkeypatch) -> None:
         verify_videos,
         "_cached_titles",
         lambda: {
-            "BVSKIP00001": "261203 Bloomberg｜The Asia Trade P1",
+            "BVSKIP00001": "261203 Bloomberg Balance of Power",
             "BVKEEP00002": "261203 Bloomberg｜The China Show",
         },
     )
     rows = verify_videos.inspect(["BVSKIP00001", "BVKEEP00002"])
 
-    assert rows[0]["skipped"] == "Asia Trade"
+    assert rows[0]["skipped"] == "Other program"
     assert rows[1]["skipped"] == ""
     # The skipped show has no summary and no archive: without the rule it would
     # be pending forever and every scheduled run would exit 4.

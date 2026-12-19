@@ -6,8 +6,8 @@ that agents used to write from scratch, so behaviour is repeatable and testable.
 
 What it does, per D-1 item (from ``tmp/bili_uploads.json``):
 
-0. skip shows excluded by rule (``Asia Trade`` / any ``Weekend`` show) before
-   anything else: no transcription, no PDF, no mail — see ``bb_rules.py``;
+0. skip every show except ``China Show`` and ``Surveillance`` before anything
+   else: no transcription, no PDF, no mail — see ``bb_rules.py``;
 1. skip anything already sent (idempotence: a ``doc/kd/<Kindle title>.md`` archive
    newer than the rendered PDF means the mail already went out);
 2. transcribe + summarize (``bili_summary``), re-running once with ``refresh=True``
@@ -58,7 +58,7 @@ except ImportError:  # pragma: no cover - keep legacy tmp/ copy working if it ex
     sys.path.insert(0, str(REPO_ROOT / "tmp"))
     from send_summaries_kindle import kindle_title  # type: ignore[no-redef]
 
-# Show-level skip rules (Asia Trade / Weekend): no transcription, no PDF, no mail.
+# Show allowlist (China Show / Surveillance): all other programmes are skipped.
 from bb_rules import skip_reason
 
 UPLOADS_PATH = REPO_ROOT / "tmp" / "bili_uploads.json"
